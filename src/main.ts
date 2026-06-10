@@ -347,6 +347,10 @@ weaponCrosshair.id = 'weapon-crosshair'
 weaponCrosshair.textContent = '+'
 document.body.appendChild(weaponCrosshair)
 
+// Shared muzzle flash resources (reused per shot, no per-shot allocation)
+const flashGeometry = new THREE.SphereGeometry(0.15, 8, 8)
+const flashMaterial = new THREE.MeshBasicMaterial({ color: 0xffff00 })
+
 canvas.addEventListener('click', (e) => {
   const rect = canvas.getBoundingClientRect()
   mouseNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1
@@ -356,16 +360,12 @@ canvas.addEventListener('click', (e) => {
   const holdingWeapon = interactions.activeItem?.config.type === 'hold'
   if (holdingWeapon) {
     // Shoot from screen center
-    const shootRay = new THREE.Raycaster()
-    shootRay.setFromCamera(new THREE.Vector2(0, 0), camera)
-    const hits = shootRay.intersectObjects(sceneObjects, true)
+    raycaster.setFromCamera(new THREE.Vector2(0, 0), camera)
+    const hits = raycaster.intersectObjects(sceneObjects, true)
     if (hits.length > 0) {
       const hit = hits[0]
-      // Muzzle flash effect on hit point
-      const flash = new THREE.Mesh(
-        new THREE.SphereGeometry(0.15, 8, 8),
-        new THREE.MeshBasicMaterial({ color: 0xffff00 })
-      )
+      // Muzzle flash effect on hit point (shared geometry/material)
+      const flash = new THREE.Mesh(flashGeometry, flashMaterial)
       flash.position.copy(hit.point)
       scene.add(flash)
       setTimeout(() => scene.remove(flash), 100)
@@ -1093,13 +1093,23 @@ function switchEnvironment(envType: EnvironmentType) {
       if ((child as THREE.Mesh).isMesh) {
         const m = child as THREE.Mesh
         if (m.geometry) m.geometry.dispose()
+        if (m.material) {
+          const mats = Array.isArray(m.material) ? m.material : [m.material]
+          mats.forEach(mat => mat.dispose())
+        }
       }
     })
   }
   envObjects = []
 
   // Remove old water
-  if (waterMesh) { scene.remove(waterMesh); waterMesh = null }
+  if (waterMesh) {
+    scene.remove(waterMesh)
+    waterMesh.geometry.dispose()
+    const waterMats = Array.isArray(waterMesh.material) ? waterMesh.material : [waterMesh.material]
+    waterMats.forEach(mat => mat.dispose())
+    waterMesh = null
+  }
 
   // Update ground: texture or vertex colors
   if (config.groundTexture) {

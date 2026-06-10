@@ -210,6 +210,11 @@ export function loadGroundTexture(folderName: string, ground: THREE.Mesh) {
     return tex
   }
 
+  // Dispose previous textures before replacing
+  mat.map?.dispose()
+  mat.normalMap?.dispose()
+  mat.roughnessMap?.dispose()
+
   mat.map = loadTex('color.jpg')
   mat.map.colorSpace = THREE.SRGBColorSpace
   mat.normalMap = loadTex('normal.jpg')
@@ -225,6 +230,9 @@ export function loadGroundTexture(folderName: string, ground: THREE.Mesh) {
  */
 export function resetGroundToVertexColors(ground: THREE.Mesh, baseColor: number) {
   const mat = ground.material as THREE.MeshStandardMaterial
+  mat.map?.dispose()
+  mat.normalMap?.dispose()
+  mat.roughnessMap?.dispose()
   mat.map = null
   mat.normalMap = null
   mat.roughnessMap = null

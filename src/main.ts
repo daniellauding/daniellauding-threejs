@@ -166,6 +166,25 @@ document.getElementById('instructions')! // ref kept in DOM
 let altFreelook = false
 let altYawOffset = 0
 
+function toggleFpsMode() {
+  fpsMode = !fpsMode
+  classicMode = false
+  if (fpsMode) {
+    camera.fov = 90
+    cam.distance = 0
+    cam.currentDistance = 0
+    cam.thirdPerson = false
+    canvas.requestPointerLock()
+  } else {
+    camera.fov = 60
+    cam.distance = 5
+    cam.thirdPerson = true
+    if (document.pointerLockElement === canvas) document.exitPointerLock()
+  }
+  camera.updateProjectionMatrix()
+  addChatMessage(fpsMode ? '* FPS mode (FOV 90, mouse aims)' : '* Free camera mode', 'system-msg')
+}
+
 document.addEventListener('keydown', (e) => {
   if (chatActive) return
   keys[e.code] = true
@@ -207,22 +226,7 @@ document.addEventListener('keydown', (e) => {
   }
   // F = quick toggle FPS
   if (e.code === 'KeyF' && !chatActive) {
-    fpsMode = !fpsMode
-    classicMode = false
-    if (fpsMode) {
-      camera.fov = 90
-      cam.distance = 0
-      cam.currentDistance = 0
-      cam.thirdPerson = false
-      canvas.requestPointerLock()
-    } else {
-      camera.fov = 60
-      cam.distance = 5
-      cam.thirdPerson = true
-      if (document.pointerLockElement === canvas) document.exitPointerLock()
-    }
-    camera.updateProjectionMatrix()
-    addChatMessage(fpsMode ? '* FPS mode (FOV 90, mouse aims)' : '* Free camera mode', 'system-msg')
+    toggleFpsMode()
   }
 
   if (e.code === 'AltLeft' || e.code === 'AltRight') {
@@ -883,7 +887,7 @@ function handleChatCommand(text: string): boolean {
   }
 
   if (cmd === '/fps') {
-    document.dispatchEvent(new KeyboardEvent('keydown', { code: 'KeyF' }))
+    toggleFpsMode()
     return true
   }
 
@@ -972,6 +976,7 @@ document.addEventListener('keydown', (e) => {
     chatInput.classList.remove('active')
     chatInput.blur()
     chatActive = false
+    e.stopImmediatePropagation()
   }
 })
 

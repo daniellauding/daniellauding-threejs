@@ -496,3 +496,18 @@ body {
     right: 10px;
   }
 }
+
+/* --- Reduced motion --- */
+@media (prefers-reduced-motion: reduce) {
+  .chat-msg {
+    animation: none;
+  }
+
+  #speech-bubble {
+    animation: none;
+  }
+
+  #game-menu {
+    animation: none;
+  }
+}

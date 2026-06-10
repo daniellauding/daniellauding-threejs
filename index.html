@@ -2,11 +2,13 @@
 <html lang="en">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Interactive 3D character demo — a WoW-style third-person playground with emotes, chat and interactable objects, built with Three.js." />
+    <meta name="theme-color" content="#0f0c29" />
     <title>Interactive Me</title>
   </head>
   <body>
-    <canvas id="canvas"></canvas>
+    <canvas id="canvas" role="img" aria-label="Interactive 3D scene: a third-person character you can move, emote and chat with"></canvas>
 
     <!-- Desktop instructions -->
     <div id="overlay">
@@ -20,7 +22,7 @@
 
     <!-- Chat -->
     <div id="chat-area">
-      <div id="chat-log"></div>
+      <div id="chat-log" aria-live="polite"></div>
       <input id="chat-input" type="text" placeholder="/dance /sleep /yell hello..." autocomplete="off" />
     </div>
 
@@ -35,11 +37,11 @@
 
     <!-- Mobile: action bar right side (above chat) -->
     <div id="mobile-bar">
-      <button class="bar-btn" id="btn-jump">JUMP</button>
-      <button class="bar-btn" id="btn-sprint">RUN</button>
-      <button class="bar-btn" id="btn-camera">CAM</button>
-      <button class="bar-btn" id="btn-emote-mobile">EMO</button>
-      <button class="bar-btn" id="btn-chat-mobile">CHAT</button>
+      <button class="bar-btn" id="btn-jump" aria-label="Jump">JUMP</button>
+      <button class="bar-btn" id="btn-sprint" aria-label="Toggle sprint">RUN</button>
+      <button class="bar-btn" id="btn-camera" aria-label="Switch camera view">CAM</button>
+      <button class="bar-btn" id="btn-emote-mobile" aria-label="Open emote panel">EMO</button>
+      <button class="bar-btn" id="btn-chat-mobile" aria-label="Open chat">CHAT</button>
     </div>
 
     <script type="module" src="/src/main.ts"></script>

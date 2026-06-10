@@ -1,3 +1,5 @@
+DONE
+
 # Ralph TODO — audit fixes for daniellauding-threejs
 
 Each item = one iteration = one focused commit. Worked top to bottom.
@@ -44,6 +46,6 @@ Each item = one iteration = one focused commit. Worked top to bottom.
 
 - [x] 17. **Compress GLB assets with gltf-transform.** The 23 animation GLBs (~5.3MB each) embed the full skinned mesh per clip; objects (chair 6.4MB, rifle 7.2MB) are uncompressed. Use `npx @gltf-transform/cli optimize <in> <out> --compress meshopt --texture-compress webp` on all GLBs in public/models/ (write to same paths; keep originals in a temp dir until verified). Add MeshoptDecoder to the GLTFLoader setup in character.ts and interactable.ts (`loader.setMeshoptDecoder(MeshoptDecoder)` from 'three/addons/libs/meshopt_decoder.module.js'). Verify by loading the app (vite dev + curl or playwright) that models/animations still work. Success: public/models total size reduced by >60%; app loads and animations play; build passes.
 
-- [ ] 18. **Accessibility + HTML polish.** index.html: remove `maximum-scale=1.0, user-scalable=no` from viewport (WCAG 1.4.4); add `<meta name="description">` and `<meta name="theme-color">`; aria-labels on the five bar buttons; `aria-live="polite"` on #chat-log; `role="img"` + aria-label on canvas. style.css: add `@media (prefers-reduced-motion: reduce)` disabling chatFadeIn/bubblePop/menuFadeIn animations. Success: all listed attributes present; build passes.
+- [x] 18. **Accessibility + HTML polish.** index.html: remove `maximum-scale=1.0, user-scalable=no` from viewport (WCAG 1.4.4); add `<meta name="description">` and `<meta name="theme-color">`; aria-labels on the five bar buttons; `aria-live="polite"` on #chat-log; `role="img"` + aria-label on canvas. style.css: add `@media (prefers-reduced-motion: reduce)` disabling chatFadeIn/bubblePop/menuFadeIn animations. Success: all listed attributes present; build passes.
 
 <!-- New sub-tasks discovered during iterations get appended below -->

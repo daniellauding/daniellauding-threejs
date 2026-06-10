@@ -557,10 +557,14 @@ function setupBarButton(id: string, onActivate: () => void, onDeactivate?: () =>
   if (!btn) return
   // Touch
   btn.addEventListener('touchstart', (e) => { e.preventDefault(); e.stopPropagation(); onActivate() })
-  if (onDeactivate) btn.addEventListener('touchend', () => onDeactivate())
+  if (onDeactivate) {
+    btn.addEventListener('touchend', () => onDeactivate())
+    btn.addEventListener('touchcancel', () => onDeactivate())
+  }
   // Mouse
-  btn.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); onActivate() })
-  if (onDeactivate) btn.addEventListener('mouseup', () => onDeactivate())
+  let mouseActive = false
+  btn.addEventListener('mousedown', (e) => { e.preventDefault(); e.stopPropagation(); mouseActive = true; onActivate() })
+  if (onDeactivate) document.addEventListener('mouseup', () => { if (mouseActive) { mouseActive = false; onDeactivate() } })
   btn.addEventListener('click', (e) => { e.stopPropagation() }) // prevent canvas click-through
 }
 
@@ -571,7 +575,7 @@ setupBarButton('btn-jump',
 
 setupBarButton('btn-sprint', () => {
   sprintOn = !sprintOn
-  keys['ShiftLeft'] = sprintOn
+  keys['VirtualSprint'] = sprintOn
   btnSprint.classList.toggle('active', sprintOn)
 })
 
@@ -618,6 +622,11 @@ window.addEventListener('gamepadconnected', (e) => {
 window.addEventListener('gamepaddisconnected', () => {
   gamepadState.connected = false
   gamepadState.index = -1
+  joystick.x = 0
+  joystick.y = 0
+  joystick.active = false
+  keys['GamepadSprint'] = false
+  keys['GamepadA'] = false
   addChatMessage('* Gamepad disconnected', 'system-msg')
 })
 
@@ -1247,7 +1256,7 @@ function update(delta: number) {
   pollGamepad()
 
   // Sprint, crouch & prone
-  player.isSprinting = keys['ShiftLeft'] || keys['ShiftRight'] || keys['GamepadSprint']
+  player.isSprinting = keys['ShiftLeft'] || keys['ShiftRight'] || keys['GamepadSprint'] || keys['VirtualSprint']
   const wantsCrouch = keys['ControlLeft'] || keys['ControlRight']
 
   if (player.isProne) {

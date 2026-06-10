@@ -100,7 +100,6 @@ export function animateWater(water: THREE.Mesh, time: number) {
     pos.setZ(i, Math.sin(x * 0.3 + time) * 0.15 + Math.cos(z * 0.2 + time * 0.7) * 0.1)
   }
   pos.needsUpdate = true
-  water.geometry.computeVertexNormals()
 }
 
 /**

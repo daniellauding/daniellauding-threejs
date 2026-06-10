@@ -15,9 +15,10 @@ scene.fog = new THREE.FogExp2(0x1a1a3e, 0.012)
 const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000)
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
 renderer.setSize(window.innerWidth, window.innerHeight)
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
+const isCoarsePointer = window.matchMedia('(pointer: coarse)').matches
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, isCoarsePointer ? 1.5 : 2))
 renderer.shadowMap.enabled = true
-renderer.shadowMap.type = THREE.PCFSoftShadowMap
+renderer.shadowMap.type = isCoarsePointer ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap
 renderer.toneMapping = THREE.ACESFilmicToneMapping
 renderer.toneMappingExposure = 1.2
 
@@ -28,7 +29,8 @@ scene.add(new THREE.HemisphereLight(0xffa86b, 0x2a2a5e, 0.6)) // warm sky, cool 
 const dirLight = new THREE.DirectionalLight(0xffcc88, 2.5)
 dirLight.position.set(15, 25, 10)
 dirLight.castShadow = true
-dirLight.shadow.mapSize.set(2048, 2048)
+const shadowMapSize = isCoarsePointer ? 1024 : 2048
+dirLight.shadow.mapSize.set(shadowMapSize, shadowMapSize)
 dirLight.shadow.camera.near = 0.5
 dirLight.shadow.camera.far = 100
 dirLight.shadow.camera.left = -30
@@ -46,7 +48,7 @@ rimLight.position.set(0, 3, -15)
 scene.add(rimLight)
 
 // --- Ground (gradient-ish via vertex colors) ---
-const groundGeo = new THREE.PlaneGeometry(200, 200, 100, 100)
+const groundGeo = new THREE.PlaneGeometry(200, 200, 32, 32)
 const groundColors = new Float32Array(groundGeo.attributes.position.count * 3)
 const groundPos = groundGeo.attributes.position
 for (let i = 0; i < groundPos.count; i++) {

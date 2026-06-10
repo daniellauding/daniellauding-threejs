@@ -855,6 +855,10 @@ document.addEventListener('click', () => {
 })
 
 async function triggerEmote(emote: Emote) {
+  if (isSitting || isRiding) {
+    addChatMessage('* Stand up first (press G)', 'system-msg')
+    return
+  }
   await character.loadEmote(emote) // lazy-load on first use (no-op if already loaded)
   character.playEmote(emote)
   addChatMessage(`* Daniel ${emote.name.toLowerCase()}s`, 'emote-msg')
@@ -1127,6 +1131,7 @@ function switchEnvironment(envType: EnvironmentType) {
 }
 
 // --- Interaction state ---
+const SIT_Y = -0.1 // Y offset while sitting so hips align with the chair seat
 let isSitting = false
 let isRiding = false
 let ridingItem: Interactable | null = null
@@ -1193,17 +1198,21 @@ async function handleInteraction() {
     // Setting player.position.y = 0.35 puts feet above ground so hips land on seat.
     if (nearest.model) {
       const chairPos = nearest.model.position.clone()
-      player.position.set(chairPos.x, -0.1, chairPos.z)
+      player.position.set(chairPos.x, SIT_Y, chairPos.z)
       player.velocity.set(0, 0, 0)
       player.facingYaw = nearest.model.rotation.y // face chair direction
     }
+    // Set all state BEFORE the await so a second G press during loading
+    // takes the stand-up path instead of re-entering pickup (double-sit)
     isSitting = true
-    await character.loadEmote(interactionAnims.sit)
-    character.playEmote(interactionAnims.sit)
-    character.lockedEmote = true // don't cancel on camera movement
     nearest.isActive = true
     interactions.activeItem = nearest
-    addChatMessage(`* Sitting on ${nearest.config.name}`, 'system-msg')
+    await character.loadEmote(interactionAnims.sit)
+    if (isSitting) { // player may have stood up during the await
+      character.playEmote(interactionAnims.sit)
+      character.lockedEmote = true // don't cancel on camera movement
+      addChatMessage(`* Sitting on ${nearest.config.name}`, 'system-msg')
+    }
 
   } else if (nearest.config.type === 'ride') {
     // Keep skateboard in scene (not parented) - update position each frame
@@ -1324,7 +1333,7 @@ function update(delta: number) {
   player.position.y += player.velocity.y * delta
 
   // Ground collision (riding = elevated on board)
-  const groundLevel = isRiding ? 0.1 : 0
+  const groundLevel = isRiding ? 0.1 : isSitting ? SIT_Y : 0
   if (player.position.y <= groundLevel) {
     player.position.y = groundLevel
     player.velocity.y = 0

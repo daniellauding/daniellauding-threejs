@@ -34,6 +34,10 @@ export interface InteractableConfig {
   promptText?: string
   /** Interaction radius */
   radius?: number
+  /** For 'sit': player Y offset while sitting so hips align with the seat */
+  sitOffsetY?: number
+  /** For 'ride': player Y offset above ground while riding */
+  rideHeight?: number
 }
 
 export class Interactable {

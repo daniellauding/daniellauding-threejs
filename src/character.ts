@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
-import { type Emote } from './emotes'
+import { type AnimationDef } from './emotes'
+import { CHARACTER_HEIGHT, ROTATION_LERP_FACTOR } from './constants'
 
 export type AnimationState = 'idle' | 'walk' | 'run' | 'jump' | 'crouchIdle' | 'crouchWalk' | 'prone'
 
@@ -25,7 +26,7 @@ export class Character {
     const box = new THREE.Box3().setFromObject(this.model)
     const size = box.getSize(new THREE.Vector3())
     const center = box.getCenter(new THREE.Vector3())
-    const scale = 1.7 / size.y
+    const scale = CHARACTER_HEIGHT / size.y
     this.model.scale.setScalar(scale)
 
     this.modelOffset.set(
@@ -80,7 +81,7 @@ export class Character {
   /**
    * Preload an emote animation from its GLB file
    */
-  async loadEmote(emote: Emote): Promise<void> {
+  async loadEmote(emote: AnimationDef): Promise<void> {
     const key = `emote:${emote.command}`
     if (this.actions.has(key)) return // already loaded
 
@@ -91,14 +92,14 @@ export class Character {
         this.actions.set(key, action)
       }
     } catch (err) {
-      console.warn(`Failed to load emote "${emote.name}":`, err)
+      console.warn(`Failed to load emote "${emote.command}":`, err)
     }
   }
 
   /**
    * Play an emote animation
    */
-  playEmote(emote: Emote) {
+  playEmote(emote: AnimationDef) {
     const key = `emote:${emote.command}`
     const action = this.actions.get(key)
     if (!action) return
@@ -206,7 +207,7 @@ export class Character {
     let diff = targetAngle - this.model.rotation.y
     while (diff > Math.PI) diff -= Math.PI * 2
     while (diff < -Math.PI) diff += Math.PI * 2
-    this.model.rotation.y += diff * 10 * delta
+    this.model.rotation.y += diff * ROTATION_LERP_FACTOR * delta
   }
 
   update(delta: number) {

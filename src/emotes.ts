@@ -1,9 +1,13 @@
-export interface Emote {
-  name: string
-  command: string   // /dance, /sleep, etc
-  icon: string      // emoji
+/** Minimal animation definition — enough to load and play a GLB clip */
+export interface AnimationDef {
+  command: string   // unique key, e.g. /dance, /sit
   file: string      // GLB filename
   loop: boolean     // loop or play once
+}
+
+export interface Emote extends AnimationDef {
+  name: string
+  icon: string      // emoji
   category: 'dance' | 'action' | 'pose' | 'sport'
 }
 

@@ -1,8 +1,14 @@
 import './style.css'
 import * as THREE from 'three'
 import { Character } from './character'
-import { EMOTES, type Emote } from './emotes'
+import { EMOTES, type Emote, type AnimationDef } from './emotes'
 import { Interactable, InteractionManager } from './interactable'
+import { INTERACTABLES } from './data/interactables'
+import {
+  WORLD_RADIUS, TURN_SPEED, GROUND_FRICTION, COLLISION_DAMP, DROP_DISTANCE,
+  CHARACTER_HEIGHT, PLAYER_SPEED, SPRINT_MULTIPLIER, JUMP_FORCE, GRAVITY,
+  CROUCH_HEIGHT, PRONE_HEIGHT,
+} from './constants'
 
 // --- Scene setup ---
 const canvas = document.getElementById('canvas') as HTMLCanvasElement
@@ -157,18 +163,18 @@ const player = {
   position: new THREE.Vector3(0, 0, 0),
   velocity: new THREE.Vector3(),
   facingYaw: 0,  // direction character faces (only changes with movement/both-mouse)
-  height: 1.7,
-  speed: 8,
-  sprintMultiplier: 2.2,
-  crouchHeight: 0.9,
-  standHeight: 1.7,
-  jumpForce: 8,
-  gravity: -20,
+  height: CHARACTER_HEIGHT,
+  speed: PLAYER_SPEED,
+  sprintMultiplier: SPRINT_MULTIPLIER,
+  crouchHeight: CROUCH_HEIGHT,
+  standHeight: CHARACTER_HEIGHT,
+  jumpForce: JUMP_FORCE,
+  gravity: GRAVITY,
   isGrounded: true,
   isCrouching: false,
   isSprinting: false,
   isProne: false,
-  proneHeight: 0.4,
+  proneHeight: PRONE_HEIGHT,
 }
 
 // --- Camera (WoW-style: mouse always controls camera, not character) ---
@@ -830,36 +836,17 @@ character.load(scene, {
 }).then(async () => {
   loadingEl.textContent = 'Placing objects...'
 
-  // Place interactable objects in scene
-  const chairObj = new Interactable({
-    name: 'Chair', type: 'sit', modelPath: '/models/objects/chair.glb',
-    scale: 1.5, promptText: 'Press G to sit', // 1.5m total chair height
-  })
-  const rifleObj = new Interactable({
-    name: 'Rifle', type: 'hold', modelPath: '/models/objects/rifle.glb',
-    scale: 1.0, attachBone: 'RightHand', // 1.0m long rifle
-    offset: new THREE.Vector3(0, 0, 0.02),
-    rotationOffset: new THREE.Euler(-Math.PI / 2, 0, 0),
-    promptText: 'Press G to pick up',
-  })
-  const skateObj = new Interactable({
-    name: 'Skateboard', type: 'ride', modelPath: '/models/objects/skateboard.glb',
-    scale: 0.15, speedMultiplier: 2.5, // 0.15m tall (board is flat)
-    promptText: 'Press G to ride',
-  })
+  // Place interactable objects in scene (data-driven — see src/data/interactables.ts)
+  const interactableItems = INTERACTABLES.map(({ config }) => new Interactable(config))
 
-  await Promise.all([
-    chairObj.load(scene, new THREE.Vector3(5, 0, -3)),
-    rifleObj.load(scene, new THREE.Vector3(-3, 0, -6)),
-    skateObj.load(scene, new THREE.Vector3(0, 0, -10)),
-  ])
+  await Promise.all(
+    interactableItems.map((item, i) => item.load(scene, INTERACTABLES[i].spawnPosition))
+  )
 
-  interactions.add(chairObj)
-  interactions.add(rifleObj)
-  interactions.add(skateObj)
+  for (const item of interactableItems) {
+    interactions.add(item)
 
-  // Register for collision — skipped while in use, refreshed when dropped/dismounted
-  for (const item of [chairObj, rifleObj, skateObj]) {
+    // Register for collision — skipped while in use, refreshed when dropped/dismounted
     if (item.model) {
       item.model.userData.skipWhenActive = item
       registerCollidable(item.model)
@@ -1199,16 +1186,15 @@ function switchEnvironment(envType: EnvironmentType) {
 }
 
 // --- Interaction state ---
-const SIT_Y = -0.1 // Y offset while sitting so hips align with the chair seat
 let isSitting = false
 let isRiding = false
 let ridingItem: Interactable | null = null
 
-// Preload interaction animations
-const interactionAnims = {
-  sit: { command: '/sit', name: 'Sit', icon: '', file: 'sit.glb', loop: true, category: 'pose' as const },
-  rifleHold: { command: '/riflehold', name: 'Rifle Hold', icon: '', file: 'rifle-hold.glb', loop: true, category: 'action' as const },
-  rifleAim: { command: '/rifleaim', name: 'Rifle Aim', icon: '', file: 'rifle-aim.glb', loop: true, category: 'action' as const },
+// Interaction animations (lazy-loaded on first use)
+const interactionAnims: Record<string, AnimationDef> = {
+  sit: { command: '/sit', file: 'sit.glb', loop: true },
+  rifleHold: { command: '/riflehold', file: 'rifle-hold.glb', loop: true },
+  rifleAim: { command: '/rifleaim', file: 'rifle-aim.glb', loop: true },
 }
 
 async function handleInteraction() {
@@ -1237,7 +1223,7 @@ async function handleInteraction() {
     } else if (item.config.type === 'hold' && item.model) {
       // Detach from bone, drop in front of player
       const dropDir = new THREE.Vector3(Math.sin(player.facingYaw), 0, Math.cos(player.facingYaw))
-      const dropPos = player.position.clone().add(dropDir.multiplyScalar(1.5))
+      const dropPos = player.position.clone().add(dropDir.multiplyScalar(DROP_DISTANCE))
       item.detach(scene, dropPos)
       refreshCollidableFor(item.model)
       if (isAiming) {
@@ -1260,7 +1246,7 @@ async function handleInteraction() {
     // Setting player.position.y = 0.35 puts feet above ground so hips land on seat.
     if (nearest.model) {
       const chairPos = nearest.model.position.clone()
-      player.position.set(chairPos.x, SIT_Y, chairPos.z)
+      player.position.set(chairPos.x, nearest.config.sitOffsetY ?? 0, chairPos.z)
       player.velocity.set(0, 0, 0)
       player.facingYaw = nearest.model.rotation.y // face chair direction
     }
@@ -1282,7 +1268,7 @@ async function handleInteraction() {
     ridingItem = nearest
     nearest.isActive = true
     interactions.activeItem = nearest
-    player.position.y = 0.1 // stand on board
+    player.position.y = nearest.config.rideHeight ?? 0 // stand on board
     addChatMessage(`* Riding ${nearest.config.name}!`, 'system-msg')
 
   } else if (nearest.config.type === 'hold') {
@@ -1354,7 +1340,7 @@ function update(delta: number) {
   camRight.set(-camForward.z, 0, camForward.x)
 
   // Arrow left/right = rotate whole body + direction (WoW turn keys)
-  const turnSpeed = 2.5
+  const turnSpeed = TURN_SPEED
   let isTurning = false
   if (keys['ArrowLeft']) { player.facingYaw += turnSpeed * delta; isTurning = true }
   if (keys['ArrowRight']) { player.facingYaw -= turnSpeed * delta; isTurning = true }
@@ -1387,8 +1373,8 @@ function update(delta: number) {
     player.velocity.x = moveDir.x * moveSpeed
     player.velocity.z = moveDir.z * moveSpeed
   } else {
-    player.velocity.x *= 0.85
-    player.velocity.z *= 0.85
+    player.velocity.x *= GROUND_FRICTION
+    player.velocity.z *= GROUND_FRICTION
   }
 
   // Jump
@@ -1405,16 +1391,20 @@ function update(delta: number) {
   player.position.z += player.velocity.z * delta
   player.position.y += player.velocity.y * delta
 
-  // Ground collision (riding = elevated on board)
-  const groundLevel = isRiding ? 0.1 : isSitting ? SIT_Y : 0
+  // Ground collision (riding = elevated on board, sitting = seat offset)
+  const groundLevel = isRiding
+    ? (ridingItem?.config.rideHeight ?? 0)
+    : isSitting
+      ? (interactions.activeItem?.config.sitOffsetY ?? 0)
+      : 0
   if (player.position.y <= groundLevel) {
     player.position.y = groundLevel
     player.velocity.y = 0
     player.isGrounded = true
   }
 
-  // World boundary (keep on ground plane, 95m radius)
-  const worldRadius = 95
+  // World boundary (keep on ground plane)
+  const worldRadius = WORLD_RADIUS
   const distFromCenter = Math.sqrt(player.position.x ** 2 + player.position.z ** 2)
   if (distFromCenter > worldRadius) {
     const angle = Math.atan2(player.position.x, player.position.z)
@@ -1455,8 +1445,8 @@ function update(delta: number) {
       player.position.x += (dx / dist) * (minDist - dist)
       player.position.z += (dz / dist) * (minDist - dist)
       // Kill velocity in collision direction
-      player.velocity.x *= 0.3
-      player.velocity.z *= 0.3
+      player.velocity.x *= COLLISION_DAMP
+      player.velocity.z *= COLLISION_DAMP
     }
   }
 

@@ -100,6 +100,34 @@ scene.add(sky)
 
 // --- Decorative objects ---
 const sceneObjects: THREE.Mesh[] = []
+
+// --- Collision registry (cached AABBs, refreshed only when objects move) ---
+interface Collidable {
+  obj: THREE.Object3D
+  box: THREE.Box3
+  center: THREE.Vector3
+  radius: number
+}
+const collidables: Collidable[] = []
+
+function refreshCollidable(c: Collidable) {
+  c.box.setFromObject(c.obj)
+  c.box.getCenter(c.center)
+  const sx = c.box.max.x - c.box.min.x
+  const sz = c.box.max.z - c.box.min.z
+  c.radius = Math.max(sx, sz) * 0.5
+}
+
+function registerCollidable(obj: THREE.Object3D) {
+  const c: Collidable = { obj, box: new THREE.Box3(), center: new THREE.Vector3(), radius: 0 }
+  refreshCollidable(c)
+  collidables.push(c)
+}
+
+function refreshCollidableFor(obj: THREE.Object3D) {
+  const c = collidables.find(c => c.obj === obj)
+  if (c) refreshCollidable(c)
+}
 const shapes = [
   { geo: new THREE.BoxGeometry(2, 2, 2), pos: [8, 1, -5], color: 0xff6b6b },
   { geo: new THREE.SphereGeometry(1.2, 32, 32), pos: [-6, 1.2, -8], color: 0x6bcfff },
@@ -119,6 +147,7 @@ shapes.forEach(({ geo, pos, color }) => {
   mesh.receiveShadow = true
   scene.add(mesh)
   sceneObjects.push(mesh)
+  registerCollidable(mesh)
 })
 
 // --- Player state ---
@@ -818,6 +847,14 @@ character.load(scene, {
   interactions.add(rifleObj)
   interactions.add(skateObj)
 
+  // Register for collision — skipped while in use, refreshed when dropped/dismounted
+  for (const item of [chairObj, rifleObj, skateObj]) {
+    if (item.model) {
+      item.model.userData.skipWhenActive = item
+      registerCollidable(item.model)
+    }
+  }
+
   // Log bone names for debugging attachments
   if (character.model) {
     const bones: string[] = []
@@ -964,11 +1001,12 @@ function showSpeechBubble(text: string, isYell: boolean) {
 }
 
 // Update bubble position each frame (called from update loop)
+const headPos = new THREE.Vector3()
 function updateBubblePosition() {
   if (bubbleEl.classList.contains('hidden')) return
   if (!character.model) return
 
-  const headPos = new THREE.Vector3(
+  headPos.set(
     player.position.x,
     player.position.y + player.height + 0.5,
     player.position.z
@@ -1181,6 +1219,7 @@ async function handleInteraction() {
       isRiding = false
       ridingItem.model.position.set(player.position.x + 1, 0, player.position.z)
       ridingItem.model.rotation.set(0, 0, 0)
+      refreshCollidableFor(ridingItem.model)
       ridingItem = null
       player.position.y = 0
       addChatMessage('* Stopped riding', 'system-msg')
@@ -1189,6 +1228,7 @@ async function handleInteraction() {
       const dropDir = new THREE.Vector3(Math.sin(player.facingYaw), 0, Math.cos(player.facingYaw))
       const dropPos = player.position.clone().add(dropDir.multiplyScalar(1.5))
       item.detach(scene, dropPos)
+      refreshCollidableFor(item.model)
       if (isAiming) {
         isAiming = false
         camera.fov = fpsMode ? 90 : 60
@@ -1253,6 +1293,17 @@ async function handleInteraction() {
 // --- Update loop ---
 const clock = new THREE.Clock()
 
+// Scratch vectors reused every frame (zero allocations inside update)
+const camForward = new THREE.Vector3()
+const camRight = new THREE.Vector3()
+const facingForward = new THREE.Vector3()
+const facingRight = new THREE.Vector3()
+const moveDir = new THREE.Vector3()
+const eyePos = new THREE.Vector3()
+const camOffset = new THREE.Vector3()
+const lookDir = new THREE.Vector3()
+const lookTarget = new THREE.Vector3()
+
 function update(delta: number) {
   // Gamepad polling
   pollGamepad()
@@ -1288,8 +1339,8 @@ function update(delta: number) {
   const moveSpeed = player.speed * (player.isSprinting ? player.sprintMultiplier : 1) * (player.isCrouching ? 0.5 : 1) * rideMultiplier
   // Camera is at offset (sin(yaw), _, cos(yaw)) from player.
   // "Forward" = away from camera = opposite of offset direction.
-  const camForward = new THREE.Vector3(-Math.sin(cam.yaw), 0, -Math.cos(cam.yaw))
-  const camRight = new THREE.Vector3(-camForward.z, 0, camForward.x)
+  camForward.set(-Math.sin(cam.yaw), 0, -Math.cos(cam.yaw))
+  camRight.set(-camForward.z, 0, camForward.x)
 
   // Arrow left/right = rotate whole body + direction (WoW turn keys)
   const turnSpeed = 2.5
@@ -1298,15 +1349,15 @@ function update(delta: number) {
   if (keys['ArrowRight']) { player.facingYaw -= turnSpeed * delta; isTurning = true }
 
   // Arrow up/down = move in character facing direction
-  const facingForward = new THREE.Vector3(Math.sin(player.facingYaw), 0, Math.cos(player.facingYaw))
+  facingForward.set(Math.sin(player.facingYaw), 0, Math.cos(player.facingYaw))
 
   // In classic mode, WASD uses character facing direction. In free mode, uses camera.
   const fwd = classicMode ? facingForward : camForward
   const rgt = classicMode
-    ? new THREE.Vector3(-facingForward.z, 0, facingForward.x)
+    ? facingRight.set(-facingForward.z, 0, facingForward.x)
     : camRight
 
-  const moveDir = new THREE.Vector3()
+  moveDir.set(0, 0, 0)
   if (keys['KeyW'] || isBothMouseDown) moveDir.add(fwd)
   if (keys['KeyS']) moveDir.sub(fwd)
   if (keys['KeyA']) moveDir.sub(rgt)
@@ -1316,8 +1367,8 @@ function update(delta: number) {
 
   // Mobile joystick input
   if (joystick.active) {
-    moveDir.add(camForward.clone().multiplyScalar(-joystick.y))
-    moveDir.add(camRight.clone().multiplyScalar(joystick.x))
+    moveDir.addScaledVector(camForward, -joystick.y)
+    moveDir.addScaledVector(camRight, joystick.x)
   }
 
   if (moveDir.lengthSq() > 0) {
@@ -1362,32 +1413,36 @@ function update(delta: number) {
     player.velocity.z = 0
   }
 
-  // Object collision (decorative + interactable objects)
+  // Object collision (decorative + interactable objects) — cached registry, zero allocations
   const playerRadius = 0.5
-  const collidables: THREE.Object3D[] = [...sceneObjects]
+  for (const c of collidables) {
+    // Skip items currently in use (held rifle, ridden board, occupied chair)
+    const it = c.obj.userData.skipWhenActive as Interactable | undefined
+    if (it && it.isActive) continue
 
-  // Add interactable objects (skip ones we're using)
-  for (const item of interactions.items) {
-    if (item.model && !item.isActive) collidables.push(item.model)
-  }
+    // Stand on top (y-axis collision): player above object and within its XZ bounds
+    const inX = player.position.x > c.box.min.x - 0.3 && player.position.x < c.box.max.x + 0.3
+    const inZ = player.position.z > c.box.min.z - 0.3 && player.position.z < c.box.max.z + 0.3
+    const aboveTop = player.position.y >= c.box.max.y - 0.3 && player.position.y <= c.box.max.y + 1
+    const fallingOnto = player.velocity.y <= 0
 
-  for (const obj of collidables) {
-    const objBox = new THREE.Box3().setFromObject(obj)
-    const objCenter = objBox.getCenter(new THREE.Vector3())
-    const objSize = objBox.getSize(new THREE.Vector3())
-    const objRadius = Math.max(objSize.x, objSize.z) * 0.5
+    if (inX && inZ && aboveTop && fallingOnto) {
+      player.position.y = c.box.max.y
+      player.velocity.y = 0
+      player.isGrounded = true
+      continue // standing on top — don't push the player off
+    }
 
-    const dx = player.position.x - objCenter.x
-    const dz = player.position.z - objCenter.z
+    // XZ radial push-out
+    const dx = player.position.x - c.center.x
+    const dz = player.position.z - c.center.z
     const dist = Math.sqrt(dx * dx + dz * dz)
-    const minDist = playerRadius + objRadius
+    const minDist = playerRadius + c.radius
 
     if (dist < minDist && dist > 0) {
       // Push player out
-      const pushX = (dx / dist) * (minDist - dist)
-      const pushZ = (dz / dist) * (minDist - dist)
-      player.position.x += pushX
-      player.position.z += pushZ
+      player.position.x += (dx / dist) * (minDist - dist)
+      player.position.z += (dz / dist) * (minDist - dist)
       // Kill velocity in collision direction
       player.velocity.x *= 0.3
       player.velocity.z *= 0.3
@@ -1422,7 +1477,7 @@ function update(delta: number) {
   // Camera orbits around player (WoW-style: independent of character facing)
   cam.currentDistance += (cam.distance - cam.currentDistance) * 5 * delta
 
-  const eyePos = new THREE.Vector3(
+  eyePos.set(
     player.position.x,
     player.position.y + player.height,
     player.position.z
@@ -1431,7 +1486,7 @@ function update(delta: number) {
   if (cam.thirdPerson) {
     const sign = cam.frontView ? -1 : 1
     const effectiveYaw = cam.yaw + altYawOffset
-    const camOffset = new THREE.Vector3(
+    camOffset.set(
       sign * Math.sin(effectiveYaw) * Math.cos(cam.pitch) * cam.currentDistance,
       Math.sin(cam.pitch) * cam.currentDistance + player.height * 0.5,
       sign * Math.cos(effectiveYaw) * Math.cos(cam.pitch) * cam.currentDistance
@@ -1444,15 +1499,15 @@ function update(delta: number) {
     const fpsYaw = cam.yaw + altYawOffset // Alt = look around freely in FPS
     camera.position.copy(eyePos)
     // Slight forward offset so you can see your own hands/body below
-    const lookFwd = new THREE.Vector3(-Math.sin(fpsYaw), 0, -Math.cos(fpsYaw))
-    camera.position.add(lookFwd.clone().multiplyScalar(0.15))
+    lookDir.set(-Math.sin(fpsYaw), 0, -Math.cos(fpsYaw))
+    camera.position.addScaledVector(lookDir, 0.15)
 
-    const lookDir = new THREE.Vector3(
+    lookDir.set(
       -Math.sin(fpsYaw) * Math.cos(cam.pitch),
       Math.sin(cam.pitch),
       -Math.cos(fpsYaw) * Math.cos(cam.pitch)
     )
-    camera.lookAt(camera.position.clone().add(lookDir))
+    camera.lookAt(lookTarget.copy(camera.position).add(lookDir))
   }
 
   // Rotate decorative objects
@@ -1483,25 +1538,6 @@ function update(delta: number) {
   }
 
   // Rifle follows RightHand bone automatically (no per-frame update needed)
-
-  // Stand on top of objects (y-axis collision) - includes interactables
-  for (const obj of collidables) {
-    const objBox = new THREE.Box3().setFromObject(obj)
-    const objMin = objBox.min
-    const objMax = objBox.max
-
-    // Check if player is above the object and within its XZ bounds
-    const inX = player.position.x > objMin.x - 0.3 && player.position.x < objMax.x + 0.3
-    const inZ = player.position.z > objMin.z - 0.3 && player.position.z < objMax.z + 0.3
-    const aboveTop = player.position.y >= objMax.y - 0.3 && player.position.y <= objMax.y + 1
-    const fallingOnto = player.velocity.y <= 0
-
-    if (inX && inZ && aboveTop && fallingOnto) {
-      player.position.y = objMax.y
-      player.velocity.y = 0
-      player.isGrounded = true
-    }
-  }
 
   // Weapon crosshair
   const holdingWeapon = interactions.activeItem?.config.type === 'hold'

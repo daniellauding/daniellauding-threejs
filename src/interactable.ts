@@ -3,6 +3,19 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 
 export type InteractionType = 'hold' | 'sit' | 'ride' | 'decoration'
 
+/**
+ * Scale an object so its bounding-box height equals `meters`.
+ * Returns the applied uniform scale.
+ */
+export function scaleToHeight(obj: THREE.Object3D, meters: number): number {
+  obj.scale.setScalar(1)
+  const box = new THREE.Box3().setFromObject(obj)
+  const height = Math.max(box.getSize(new THREE.Vector3()).y, 0.01)
+  const scale = meters / height
+  obj.scale.setScalar(scale)
+  return scale
+}
+
 export interface InteractableConfig {
   name: string
   modelPath: string
@@ -48,13 +61,9 @@ export class Interactable {
 
     // Auto-scale to target height using config.scale as target height in meters
     // (e.g. scale=0.5 means the object should be 0.5m tall)
-    const rawBox = new THREE.Box3().setFromObject(model)
-    const rawSize = rawBox.getSize(new THREE.Vector3())
-    const rawHeight = Math.max(rawSize.y, 0.01)
     const targetHeight = this.config.scale || 1 // meters
-    const autoScale = targetHeight / rawHeight
-    model.scale.setScalar(autoScale)
-    console.log(`${this.config.name}: raw ${rawSize.x.toFixed(2)}x${rawSize.y.toFixed(2)}x${rawSize.z.toFixed(2)} → scale ${autoScale.toFixed(4)} (target ${targetHeight}m)`)
+    const autoScale = scaleToHeight(model, targetHeight)
+    console.log(`${this.config.name}: scale ${autoScale.toFixed(4)} (target ${targetHeight}m)`)
 
     // Position on ground (feet at y=0)
     const box = new THREE.Box3().setFromObject(model)
@@ -128,6 +137,8 @@ export class Interactable {
     this.model.position.copy(dropPosition)
     this.model.position.y = 0
     this.model.rotation.set(0, 0, 0)
+    // Restore the auto-calculated world scale (bone parenting altered it)
+    scaleToHeight(this.model, this.config.scale || 1)
     this.isActive = false
   }
 
@@ -187,34 +198,5 @@ export class InteractionManager {
     } else {
       this.promptEl.className = 'hidden'
     }
-  }
-
-  /**
-   * Player pressed G - interact with nearest item
-   */
-  interact(scene: THREE.Scene, characterModel: THREE.Object3D | null, playerPos: THREE.Vector3): InteractableConfig | null {
-    // If already holding/sitting, drop/stand
-    if (this.activeItem) {
-      this.activeItem.detach(scene, playerPos.clone().add(new THREE.Vector3(1, 0, 0)))
-      const config = this.activeItem.config
-      this.activeItem = null
-      return config
-    }
-
-    // Pick up / sit on nearest
-    if (this.nearestItem && characterModel) {
-      const item = this.nearestItem
-      if (item.config.type === 'hold' && item.config.attachBone) {
-        item.attachToBone(characterModel, item.config.attachBone)
-        this.activeItem = item
-        return item.config
-      } else if (item.config.type === 'sit' || item.config.type === 'ride') {
-        item.isActive = true
-        this.activeItem = item
-        return item.config
-      }
-    }
-
-    return null
   }
 }

@@ -1186,17 +1186,9 @@ async function handleInteraction() {
       addChatMessage('* Stopped riding', 'system-msg')
     } else if (item.config.type === 'hold' && item.model) {
       // Detach from bone, drop in front of player
-      item.model.removeFromParent()
-      scene.add(item.model)
       const dropDir = new THREE.Vector3(Math.sin(player.facingYaw), 0, Math.cos(player.facingYaw))
-      item.model.position.copy(player.position).add(dropDir.multiplyScalar(1.5))
-      item.model.position.y = 0
-      item.model.rotation.set(0, 0, 0)
-      // Restore the auto-calculated scale (recalculate from target height)
-      item.model.scale.setScalar(1) // reset
-      const box = new THREE.Box3().setFromObject(item.model)
-      const h = box.getSize(new THREE.Vector3()).y || 1
-      item.model.scale.setScalar((item.config.scale || 1) / h)
+      const dropPos = player.position.clone().add(dropDir.multiplyScalar(1.5))
+      item.detach(scene, dropPos)
       if (isAiming) {
         isAiming = false
         camera.fov = fpsMode ? 90 : 60

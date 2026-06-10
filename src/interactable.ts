@@ -161,6 +161,8 @@ export class InteractionManager {
   nearestItem: Interactable | null = null
   activeItem: Interactable | null = null
   private promptEl: HTMLDivElement
+  private lastPromptText = ''
+  private lastPromptClass = 'hidden'
 
   constructor() {
     this.promptEl = document.createElement('div')
@@ -191,12 +193,20 @@ export class InteractionManager {
       }
     }
 
-    // Show/hide prompt
+    // Show/hide prompt (only write to DOM on change)
     if (this.nearestItem && !this.activeItem) {
-      this.promptEl.textContent = this.nearestItem.config.promptText || 'Press G'
-      this.promptEl.className = ''
-    } else {
+      const text = this.nearestItem.config.promptText || 'Press G'
+      if (text !== this.lastPromptText) {
+        this.promptEl.textContent = text
+        this.lastPromptText = text
+      }
+      if (this.lastPromptClass !== '') {
+        this.promptEl.className = ''
+        this.lastPromptClass = ''
+      }
+    } else if (this.lastPromptClass !== 'hidden') {
       this.promptEl.className = 'hidden'
+      this.lastPromptClass = 'hidden'
     }
   }
 }

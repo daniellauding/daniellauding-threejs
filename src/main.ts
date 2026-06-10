@@ -377,6 +377,7 @@ const weaponCrosshair = document.createElement('div')
 weaponCrosshair.id = 'weapon-crosshair'
 weaponCrosshair.textContent = '+'
 document.body.appendChild(weaponCrosshair)
+let lastCrosshairClass = ''
 
 // Shared muzzle flash resources (reused per shot, no per-shot allocation)
 const flashGeometry = new THREE.SphereGeometry(0.15, 8, 8)
@@ -692,7 +693,7 @@ function pollGamepad() {
   }
 
   // --- Context-sensitive controls ---
-  const emotePanel = document.getElementById('emote-panel')!
+  // (uses module-level emotePanel const — avoids per-frame getElementById)
   const emoteOpen = !emotePanel.classList.contains('hidden')
 
   // Clear gameplay gamepad keys when in any UI
@@ -787,7 +788,15 @@ quickChatEl.id = 'quick-chat'
 quickChatEl.className = 'hidden'
 document.body.appendChild(quickChatEl)
 
+let lastQuickChatOpen = false
+let lastQuickChatIndex = -1
+
 function updateQuickChatUI() {
+  // Skip DOM writes when nothing changed since last call
+  if (quickChatOpen === lastQuickChatOpen && quickChatIndex === lastQuickChatIndex) return
+  lastQuickChatOpen = quickChatOpen
+  lastQuickChatIndex = quickChatIndex
+
   if (!quickChatOpen) {
     quickChatEl.className = 'hidden'
     return
@@ -1541,9 +1550,13 @@ function update(delta: number) {
 
   // Rifle follows RightHand bone automatically (no per-frame update needed)
 
-  // Weapon crosshair
+  // Weapon crosshair (only write to DOM on change)
   const holdingWeapon = interactions.activeItem?.config.type === 'hold'
-  weaponCrosshair.className = holdingWeapon ? (isAiming ? 'active aiming' : 'active') : ''
+  const crosshairClass = holdingWeapon ? (isAiming ? 'active aiming' : 'active') : ''
+  if (crosshairClass !== lastCrosshairClass) {
+    weaponCrosshair.className = crosshairClass
+    lastCrosshairClass = crosshairClass
+  }
 
   // Animate water if in beach env
   if (waterMesh && currentEnv === 'beach') {

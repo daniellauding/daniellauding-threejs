@@ -185,6 +185,46 @@ function toggleFpsMode() {
   addChatMessage(fpsMode ? '* FPS mode (FOV 90, mouse aims)' : '* Free camera mode', 'system-msg')
 }
 
+// Cycle: Free → Classic → FPS → Free (Tab key + gamepad Y)
+function cycleCameraMode() {
+  if (fpsMode) {
+    // FPS → Free
+    fpsMode = false
+    classicMode = false
+    camera.fov = 60
+    cam.distance = 5
+    cam.thirdPerson = true
+    camera.updateProjectionMatrix()
+    if (document.pointerLockElement === canvas) document.exitPointerLock()
+    addChatMessage('* Free camera mode', 'system-msg')
+  } else if (classicMode) {
+    // Classic → FPS
+    classicMode = false
+    fpsMode = true
+    camera.fov = 90
+    cam.distance = 0
+    cam.currentDistance = 0
+    cam.thirdPerson = false
+    camera.updateProjectionMatrix()
+    // requestPointerLock returns a Promise in modern browsers; it rejects for
+    // untrusted events (e.g. gamepad-triggered) — revert to free camera then
+    Promise.resolve(canvas.requestPointerLock()).catch(() => {
+      fpsMode = false
+      classicMode = false
+      camera.fov = 60
+      cam.distance = 5
+      cam.thirdPerson = true
+      camera.updateProjectionMatrix()
+      addChatMessage('* FPS unavailable (needs user input)', 'system-msg')
+    })
+    addChatMessage('* FPS mode (FOV 90, mouse aims)', 'system-msg')
+  } else {
+    // Free → Classic
+    classicMode = true
+    addChatMessage('* Classic mode (mouse steers)', 'system-msg')
+  }
+}
+
 document.addEventListener('keydown', (e) => {
   if (chatActive) return
   keys[e.code] = true
@@ -197,32 +237,7 @@ document.addEventListener('keydown', (e) => {
   // Tab = cycle: Free → Classic → FPS → Free
   if (e.code === 'Tab') {
     e.preventDefault()
-    if (fpsMode) {
-      // FPS → Free
-      fpsMode = false
-      classicMode = false
-      camera.fov = 60
-      cam.distance = 5
-      cam.thirdPerson = true
-      camera.updateProjectionMatrix()
-      if (document.pointerLockElement === canvas) document.exitPointerLock()
-      addChatMessage('* Free camera mode', 'system-msg')
-    } else if (classicMode) {
-      // Classic → FPS
-      classicMode = false
-      fpsMode = true
-      camera.fov = 90
-      cam.distance = 0
-      cam.currentDistance = 0
-      cam.thirdPerson = false
-      camera.updateProjectionMatrix()
-      canvas.requestPointerLock()
-      addChatMessage('* FPS mode (FOV 90, mouse aims)', 'system-msg')
-    } else {
-      // Free → Classic
-      classicMode = true
-      addChatMessage('* Classic mode (mouse steers)', 'system-msg')
-    }
+    cycleCameraMode()
   }
   // F = quick toggle FPS
   if (e.code === 'KeyF' && !chatActive) {
@@ -315,6 +330,7 @@ document.addEventListener('mousemove', (e) => {
 // Scroll = zoom
 canvas.addEventListener('wheel', (e) => {
   e.preventDefault()
+  if (fpsMode) return // FPS is locked first-person — zooming out would desync state
   cam.distance += e.deltaY * 0.01
   cam.distance = Math.max(cam.minDistance, Math.min(cam.maxDistance, cam.distance))
   cam.thirdPerson = cam.distance > cam.minDistance + 0.1
@@ -713,7 +729,7 @@ function pollGamepad() {
     }
 
     if (pressed(3)) { // Y = cycle camera mode
-      document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Tab' }))
+      cycleCameraMode()
     }
 
     if (pressed(12)) cam.frontView = !cam.frontView // D-up = front view

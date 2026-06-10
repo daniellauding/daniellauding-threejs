@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 
 export type InteractionType = 'hold' | 'sit' | 'ride' | 'decoration'
 
@@ -56,6 +57,7 @@ export class Interactable {
 
   async load(scene: THREE.Scene, position: THREE.Vector3): Promise<void> {
     const loader = new GLTFLoader()
+    loader.setMeshoptDecoder(MeshoptDecoder)
     const gltf = await new Promise<any>((resolve, reject) => {
       loader.load(this.config.modelPath, resolve, undefined, reject)
     })

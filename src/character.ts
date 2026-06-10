@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { type AnimationDef } from './emotes'
 import { CHARACTER_HEIGHT, ROTATION_LERP_FACTOR } from './constants'
 
@@ -20,6 +21,7 @@ export class Character {
     scene: THREE.Scene,
     animationPaths: Record<AnimationState, string>
   ): Promise<void> {
+    this.loader.setMeshoptDecoder(MeshoptDecoder)
     const idleGltf = await this.loadGLTF(this.loader, animationPaths.idle)
     this.model = idleGltf.scene
 

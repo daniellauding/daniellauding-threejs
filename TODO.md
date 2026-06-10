@@ -40,7 +40,7 @@ Each item = one iteration = one focused commit. Worked top to bottom.
 
 ## D. Tooling, assets, a11y
 
-- [ ] 16. **Tooling baseline.** package.json: add `"typecheck": "tsc --noEmit"` script; move @types/three to devDependencies; bump three to ^0.184.0 and @types/three to ^0.184.1; run npm install and npm run build to verify nothing broke with r184. Success: npm run typecheck works; deps current; build passes.
+- [x] 16. **Tooling baseline.** package.json: add `"typecheck": "tsc --noEmit"` script; move @types/three to devDependencies; bump three to ^0.184.0 and @types/three to ^0.184.1; run npm install and npm run build to verify nothing broke with r184. Success: npm run typecheck works; deps current; build passes.
 
 - [ ] 17. **Compress GLB assets with gltf-transform.** The 23 animation GLBs (~5.3MB each) embed the full skinned mesh per clip; objects (chair 6.4MB, rifle 7.2MB) are uncompressed. Use `npx @gltf-transform/cli optimize <in> <out> --compress meshopt --texture-compress webp` on all GLBs in public/models/ (write to same paths; keep originals in a temp dir until verified). Add MeshoptDecoder to the GLTFLoader setup in character.ts and interactable.ts (`loader.setMeshoptDecoder(MeshoptDecoder)` from 'three/addons/libs/meshopt_decoder.module.js'). Verify by loading the app (vite dev + curl or playwright) that models/animations still work. Success: public/models total size reduced by >60%; app loads and animations play; build passes.
 

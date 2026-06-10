@@ -171,9 +171,13 @@ export function initKeyboard(deps: KeyboardDeps) {
     if (e.altKey) e.preventDefault()
   })
 
-  // Right-click drag = orbit camera. Left click = free for clicking objects.
+  // Left- or right-drag = orbit camera. Plain left click = click objects.
+  let leftDragDist = 0
   canvas.addEventListener('mousedown', (e) => {
-    if (e.button === 0) isLeftMouseDown = true
+    if (e.button === 0) {
+      isLeftMouseDown = true
+      leftDragDist = 0
+    }
     if (e.button === 2) isRightMouseDown = true
     bothMouseDown = isLeftMouseDown && isRightMouseDown
   })
@@ -197,10 +201,11 @@ export function initKeyboard(deps: KeyboardDeps) {
     }
   })
 
-  // Right-click drag = orbit camera. In FPS mode: mouse always aims.
+  // Left- or right-drag = orbit camera. In FPS mode: mouse always aims.
   canvas.addEventListener('mousemove', (e) => {
+    if (isLeftMouseDown) leftDragDist += Math.abs(e.movementX) + Math.abs(e.movementY)
     const isFpsLocked = fpsMode && document.pointerLockElement === canvas
-    if (!isRightMouseDown && !isFpsLocked) return
+    if (!isRightMouseDown && !isLeftMouseDown && !isFpsLocked) return
     if (aiming && !fpsMode) return
     const sensitivity = 0.003
 
@@ -215,8 +220,8 @@ export function initKeyboard(deps: KeyboardDeps) {
     }
     cam.pitch = Math.max(-Math.PI / 6, Math.min(Math.PI / 2.2, cam.pitch))
 
-    // Classic mode: right-drag also turns the character
-    if (classicMode) {
+    // Classic mode: right-drag also turns the character (left-drag only orbits)
+    if (classicMode && isRightMouseDown) {
       player.facingYaw = cam.yaw
     }
   })
@@ -249,6 +254,7 @@ export function initKeyboard(deps: KeyboardDeps) {
 
   // Left click = interact with objects OR shoot if holding weapon
   canvas.addEventListener('click', (e) => {
+    if (leftDragDist > 5) return // was a drag-to-orbit, not a click
     const rect = canvas.getBoundingClientRect()
     mouseNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1
     mouseNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1

@@ -358,9 +358,10 @@ canvas.addEventListener('click', (e) => {
       const obj = hit.object as THREE.Mesh
       if (obj.material && (obj.material as THREE.MeshStandardMaterial).emissive) {
         const mat = obj.material as THREE.MeshStandardMaterial
-        const orig = mat.emissive.getHex()
+        mat.userData.origEmissive ??= mat.emissive.getHex()
+        if (mat.userData.flashTimer) clearTimeout(mat.userData.flashTimer)
         mat.emissive.set(0xff0000)
-        setTimeout(() => mat.emissive.setHex(orig), 200)
+        mat.userData.flashTimer = setTimeout(() => mat.emissive.setHex(mat.userData.origEmissive), 200)
       }
       addChatMessage(`* Hit ${obj.geometry.type} at ${hit.distance.toFixed(1)}m`, 'system-msg')
     } else {
@@ -375,9 +376,10 @@ canvas.addEventListener('click', (e) => {
   if (hits.length > 0) {
     const obj = hits[0].object as THREE.Mesh
     const mat = obj.material as THREE.MeshStandardMaterial
-    const origEmissive = mat.emissive.getHex()
+    mat.userData.origEmissive ??= mat.emissive.getHex()
+    if (mat.userData.flashTimer) clearTimeout(mat.userData.flashTimer)
     mat.emissive.set(0xffffff)
-    setTimeout(() => mat.emissive.setHex(origEmissive), 200)
+    mat.userData.flashTimer = setTimeout(() => mat.emissive.setHex(mat.userData.origEmissive), 200)
   }
 })
 
@@ -1146,7 +1148,7 @@ async function handleInteraction() {
       // Detach from bone, drop in front of player
       item.model.removeFromParent()
       scene.add(item.model)
-      const dropDir = new THREE.Vector3(-Math.sin(player.facingYaw), 0, -Math.cos(player.facingYaw))
+      const dropDir = new THREE.Vector3(Math.sin(player.facingYaw), 0, Math.cos(player.facingYaw))
       item.model.position.copy(player.position).add(dropDir.multiplyScalar(1.5))
       item.model.position.y = 0
       item.model.rotation.set(0, 0, 0)

@@ -1,7 +1,7 @@
 import './style.css'
 import * as THREE from 'three'
 import { Character } from './character'
-import { EMOTES, type Emote, type AnimationDef } from './emotes'
+import type { Emote, AnimationDef } from './emotes'
 import { Interactable, InteractionManager } from './interactable'
 import { INTERACTABLES } from './data/interactables'
 import {
@@ -9,154 +9,16 @@ import {
   CHARACTER_HEIGHT, PLAYER_SPEED, SPRINT_MULTIPLIER, JUMP_FORCE, GRAVITY,
   CROUCH_HEIGHT, PRONE_HEIGHT,
 } from './constants'
-
-// --- Scene setup ---
-const canvas = document.getElementById('canvas') as HTMLCanvasElement
-const scene = new THREE.Scene()
-
-// --- Sky gradient (warm sunset vibes) ---
-scene.background = new THREE.Color(0x0f0c29)
-scene.fog = new THREE.FogExp2(0x1a1a3e, 0.012)
-
-const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000)
-const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
-renderer.setSize(window.innerWidth, window.innerHeight)
-const isCoarsePointer = window.matchMedia('(pointer: coarse)').matches
-renderer.setPixelRatio(Math.min(window.devicePixelRatio, isCoarsePointer ? 1.5 : 2))
-renderer.shadowMap.enabled = true
-renderer.shadowMap.type = isCoarsePointer ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap
-renderer.toneMapping = THREE.ACESFilmicToneMapping
-renderer.toneMappingExposure = 1.2
-
-// --- Lighting (warm sunset + cool fill) ---
-scene.add(new THREE.AmbientLight(0x6b5b8a, 1.0))
-scene.add(new THREE.HemisphereLight(0xffa86b, 0x2a2a5e, 0.6)) // warm sky, cool ground
-
-const dirLight = new THREE.DirectionalLight(0xffcc88, 2.5)
-dirLight.position.set(15, 25, 10)
-dirLight.castShadow = true
-const shadowMapSize = isCoarsePointer ? 1024 : 2048
-dirLight.shadow.mapSize.set(shadowMapSize, shadowMapSize)
-dirLight.shadow.camera.near = 0.5
-dirLight.shadow.camera.far = 100
-dirLight.shadow.camera.left = -30
-dirLight.shadow.camera.right = 30
-dirLight.shadow.camera.top = 30
-dirLight.shadow.camera.bottom = -30
-scene.add(dirLight)
-
-const fillLight = new THREE.DirectionalLight(0x6b8aff, 0.6)
-fillLight.position.set(-10, 8, -5)
-scene.add(fillLight)
-
-const rimLight = new THREE.DirectionalLight(0xff6b9d, 0.4)
-rimLight.position.set(0, 3, -15)
-scene.add(rimLight)
-
-// --- Ground (gradient-ish via vertex colors) ---
-const groundGeo = new THREE.PlaneGeometry(200, 200, 32, 32)
-const groundColors = new Float32Array(groundGeo.attributes.position.count * 3)
-const groundPos = groundGeo.attributes.position
-for (let i = 0; i < groundPos.count; i++) {
-  const x = groundPos.getX(i)
-  const z = groundPos.getY(i) // Y in plane space = Z in world
-  const dist = Math.sqrt(x * x + z * z) / 100
-  // Center: warm teal, edges: deep purple
-  const r = THREE.MathUtils.lerp(0.15, 0.08, Math.min(dist, 1))
-  const g = THREE.MathUtils.lerp(0.22, 0.10, Math.min(dist, 1))
-  const b = THREE.MathUtils.lerp(0.28, 0.18, Math.min(dist, 1))
-  groundColors[i * 3] = r
-  groundColors[i * 3 + 1] = g
-  groundColors[i * 3 + 2] = b
-}
-groundGeo.setAttribute('color', new THREE.BufferAttribute(groundColors, 3))
-
-const ground = new THREE.Mesh(
-  groundGeo,
-  new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.05 })
-)
-ground.rotation.x = -Math.PI / 2
-ground.receiveShadow = true
-scene.add(ground)
-
-const grid = new THREE.GridHelper(200, 80, 0x4a3a6e, 0x2a2a4e)
-grid.position.y = 0.01
-grid.material.opacity = 0.3
-grid.material.transparent = true
-scene.add(grid)
-
-// --- Skybox gradient (big sphere) ---
-const skyGeo = new THREE.SphereGeometry(400, 32, 32)
-const skyColors = new Float32Array(skyGeo.attributes.position.count * 3)
-for (let i = 0; i < skyGeo.attributes.position.count; i++) {
-  const y = skyGeo.attributes.position.getY(i)
-  const t = (y / 400 + 1) * 0.5 // 0 = bottom, 1 = top
-  // Bottom: deep indigo → mid: purple → top: warm orange
-  const r = THREE.MathUtils.lerp(0.06, 0.35, t * t)
-  const g = THREE.MathUtils.lerp(0.05, 0.15, t)
-  const b = THREE.MathUtils.lerp(0.16, 0.25, Math.sqrt(t))
-  skyColors[i * 3] = r
-  skyColors[i * 3 + 1] = g
-  skyColors[i * 3 + 2] = b
-}
-skyGeo.setAttribute('color', new THREE.BufferAttribute(skyColors, 3))
-const sky = new THREE.Mesh(
-  skyGeo,
-  new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })
-)
-scene.add(sky)
-
-// --- Decorative objects ---
-const sceneObjects: THREE.Mesh[] = []
-
-// --- Collision registry (cached AABBs, refreshed only when objects move) ---
-interface Collidable {
-  obj: THREE.Object3D
-  box: THREE.Box3
-  center: THREE.Vector3
-  radius: number
-}
-const collidables: Collidable[] = []
-
-function refreshCollidable(c: Collidable) {
-  c.box.setFromObject(c.obj)
-  c.box.getCenter(c.center)
-  const sx = c.box.max.x - c.box.min.x
-  const sz = c.box.max.z - c.box.min.z
-  c.radius = Math.max(sx, sz) * 0.5
-}
-
-function registerCollidable(obj: THREE.Object3D) {
-  const c: Collidable = { obj, box: new THREE.Box3(), center: new THREE.Vector3(), radius: 0 }
-  refreshCollidable(c)
-  collidables.push(c)
-}
-
-function refreshCollidableFor(obj: THREE.Object3D) {
-  const c = collidables.find(c => c.obj === obj)
-  if (c) refreshCollidable(c)
-}
-const shapes = [
-  { geo: new THREE.BoxGeometry(2, 2, 2), pos: [8, 1, -5], color: 0xff6b6b },
-  { geo: new THREE.SphereGeometry(1.2, 32, 32), pos: [-6, 1.2, -8], color: 0x6bcfff },
-  { geo: new THREE.ConeGeometry(1, 3, 8), pos: [4, 1.5, -12], color: 0x6bff8b },
-  { geo: new THREE.TorusGeometry(1, 0.4, 16, 32), pos: [-10, 1.5, 3], color: 0xffb86b },
-  { geo: new THREE.CylinderGeometry(0.8, 0.8, 4, 16), pos: [12, 2, -15], color: 0xd66bff },
-  { geo: new THREE.OctahedronGeometry(1.5), pos: [-4, 1.5, -18], color: 0xff6bdb },
-  { geo: new THREE.IcosahedronGeometry(1.2), pos: [15, 1.2, 5], color: 0x6bffd6 },
-  { geo: new THREE.TorusKnotGeometry(1, 0.3, 64, 16), pos: [-12, 2, -12], color: 0xffff6b },
-] as const
-
-shapes.forEach(({ geo, pos, color }) => {
-  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.3, metalness: 0.6 })
-  const mesh = new THREE.Mesh(geo, mat)
-  mesh.position.set(pos[0], pos[1], pos[2])
-  mesh.castShadow = true
-  mesh.receiveShadow = true
-  scene.add(mesh)
-  sceneObjects.push(mesh)
-  registerCollidable(mesh)
-})
+import {
+  canvas, scene, camera, renderer, ground, sky, dirLight,
+  sceneObjects, collidables, registerCollidable, refreshCollidableFor,
+} from './scene'
+import {
+  initChat, addChatMessage, handleChatCommand, showSpeechBubble,
+  updateBubblePosition, isChatActive, openChat,
+} from './ui/chat'
+import { initEmotePanel, emotePanel } from './ui/emotePanel'
+import { initMenu, toggleMenu, isMenuOpen, menuEl } from './ui/menu'
 
 // --- Player state ---
 const player = {
@@ -191,7 +53,6 @@ const cam = {
 
 // --- Input ---
 const keys: Record<string, boolean> = {}
-let chatActive = false
 let classicMode = false // false = free camera, true = mouse steers character
 let fpsMode = false     // F = toggle first-person FPS mode (FOV 90, locked behind)
 let isRightMouseDown = false
@@ -263,7 +124,7 @@ function cycleCameraMode() {
 }
 
 document.addEventListener('keydown', (e) => {
-  if (chatActive) return
+  if (isChatActive()) return
   keys[e.code] = true
   if (e.code === 'Space') e.preventDefault()
   if (e.code === 'KeyV') cam.frontView = !cam.frontView
@@ -277,7 +138,7 @@ document.addEventListener('keydown', (e) => {
     cycleCameraMode()
   }
   // F = quick toggle FPS
-  if (e.code === 'KeyF' && !chatActive) {
+  if (e.code === 'KeyF' && !isChatActive()) {
     toggleFpsMode()
   }
 
@@ -627,10 +488,7 @@ setupBarButton('btn-emote-mobile', () => {
 })
 
 setupBarButton('btn-chat-mobile', () => {
-  chatActive = true
-  const input = document.getElementById('chat-input') as HTMLInputElement
-  input.classList.add('active')
-  input.focus()
+  openChat()
 })
 
 // --- Gamepad support ---
@@ -703,12 +561,12 @@ function pollGamepad() {
   const emoteOpen = !emotePanel.classList.contains('hidden')
 
   // Clear gameplay gamepad keys when in any UI
-  if (menuOpen || quickChatOpen || emoteOpen) {
+  if (isMenuOpen() || quickChatOpen || emoteOpen) {
     keys['GamepadA'] = false
     keys['GamepadSprint'] = false
   }
 
-  if (menuOpen) {
+  if (isMenuOpen()) {
     // IN MENU: D-pad navigates, A selects
     const btns = menuEl.querySelectorAll<HTMLButtonElement>('.menu-btn')
     const menuIndex = gamepadState.menuIndex ?? 0
@@ -870,34 +728,6 @@ character.load(scene, {
 })
 
 // --- Emote panel ---
-const emotePanel = document.getElementById('emote-panel')!
-const emoteGrid = document.getElementById('emote-grid')!
-const emoteToggle = document.getElementById('emote-toggle')
-
-EMOTES.forEach((emote) => {
-  const btn = document.createElement('button')
-  btn.className = 'emote-btn'
-  btn.innerHTML = `<span class="icon">${emote.icon}</span><span class="label">${emote.name}</span>`
-  btn.title = emote.command
-  btn.addEventListener('click', (e) => {
-    e.stopPropagation()
-    triggerEmote(emote)
-  })
-  emoteGrid.appendChild(btn)
-})
-
-emoteToggle?.addEventListener('click', (e) => {
-  e.stopPropagation()
-  emotePanel.classList.toggle('hidden')
-})
-
-// Close emote panel on click outside
-document.addEventListener('click', () => {
-  if (!emotePanel.classList.contains('hidden')) {
-    emotePanel.classList.add('hidden')
-  }
-})
-
 async function triggerEmote(emote: Emote) {
   if (isSitting || isRiding) {
     addChatMessage('* Stand up first (press G)', 'system-msg')
@@ -909,207 +739,13 @@ async function triggerEmote(emote: Emote) {
   emotePanel.classList.add('hidden')
 }
 
-// E key toggles emote panel
-document.addEventListener('keydown', (e) => {
-  if (e.code === 'KeyE' && !chatActive) {
-    emotePanel.classList.toggle('hidden')
-  }
-})
+initEmotePanel({ triggerEmote })
 
 // --- Chat system ---
-const chatInput = document.getElementById('chat-input') as HTMLInputElement
-const chatLog = document.getElementById('chat-log')!
-
-function addChatMessage(text: string, className = 'chat-msg') {
-  const msg = document.createElement('div')
-  msg.className = `chat-msg ${className}`
-  msg.textContent = text
-  chatLog.appendChild(msg)
-  chatLog.scrollTop = chatLog.scrollHeight
-
-  // Auto-remove after 8 seconds
-  setTimeout(() => {
-    msg.style.transition = 'opacity 0.5s'
-    msg.style.opacity = '0'
-    setTimeout(() => msg.remove(), 500)
-  }, 8000)
-}
-
-function handleChatCommand(text: string): boolean {
-  const cmd = text.toLowerCase().trim()
-
-  // Check emote commands
-  const emote = EMOTES.find(e => e.command === cmd)
-  if (emote) {
-    triggerEmote(emote)
-    return true
-  }
-
-  // Built-in commands
-  if (cmd === '/stop' || cmd === '/cancel') {
-    character.stopEmote()
-    addChatMessage('* Stopped emote', 'system-msg')
-    return true
-  }
-
-  if (cmd === '/help') {
-    addChatMessage('Commands: /say, /yell, ' + EMOTES.map(e => e.command).join(', ') + ', /stop, /fps', 'system-msg')
-    return true
-  }
-
-  if (cmd === '/fps') {
-    toggleFpsMode()
-    return true
-  }
-
-  // /say <text> = speech bubble
-  if (text.toLowerCase().startsWith('/say ')) {
-    const msg = text.slice(5).trim()
-    if (msg) showSpeechBubble(msg, false)
-    return true
-  }
-
-  // /yell <text> = red speech bubble
-  if (text.toLowerCase().startsWith('/yell ')) {
-    const msg = text.slice(6).trim()
-    if (msg) showSpeechBubble(msg, true)
-    return true
-  }
-
-  return false
-}
-
-// --- Speech bubble ---
-const bubbleEl = document.createElement('div')
-bubbleEl.id = 'speech-bubble'
-bubbleEl.className = 'hidden'
-document.body.appendChild(bubbleEl)
-
-let bubbleTimeout: ReturnType<typeof setTimeout> | null = null
-
-function showSpeechBubble(text: string, isYell: boolean) {
-  bubbleEl.textContent = isYell ? text.toUpperCase() + '!' : text
-  bubbleEl.className = isYell ? 'yell' : ''
-  addChatMessage(isYell ? `Daniel yells: ${text.toUpperCase()}!` : `Daniel says: ${text}`, isYell ? 'yell-msg' : 'chat-msg')
-
-  if (bubbleTimeout) clearTimeout(bubbleTimeout)
-  bubbleTimeout = setTimeout(() => {
-    bubbleEl.className = 'hidden'
-  }, isYell ? 5000 : 4000)
-}
-
-// Update bubble position each frame (called from update loop)
-const headPos = new THREE.Vector3()
-function updateBubblePosition() {
-  if (bubbleEl.classList.contains('hidden')) return
-  if (!character.model) return
-
-  headPos.set(
-    player.position.x,
-    player.position.y + player.height + 0.5,
-    player.position.z
-  )
-  headPos.project(camera)
-
-  const x = (headPos.x * 0.5 + 0.5) * window.innerWidth
-  const y = (-headPos.y * 0.5 + 0.5) * window.innerHeight
-  bubbleEl.style.left = `${x}px`
-  bubbleEl.style.top = `${y}px`
-}
-
-document.addEventListener('keydown', (e) => {
-  // Enter toggles chat
-  if (e.code === 'Enter') {
-    if (!chatActive) {
-      chatActive = true
-      chatInput.classList.add('active')
-      chatInput.focus()
-      // focus chat input
-      e.preventDefault()
-    } else {
-      const text = chatInput.value.trim()
-      if (text) {
-        if (!handleChatCommand(text)) {
-          // No slash command = treat as /say
-          showSpeechBubble(text, false)
-        }
-      }
-      chatInput.value = ''
-      chatInput.classList.remove('active')
-      chatInput.blur()
-      chatActive = false
-      e.preventDefault()
-    }
-  }
-
-  // Escape closes chat
-  if (e.code === 'Escape' && chatActive) {
-    chatInput.value = ''
-    chatInput.classList.remove('active')
-    chatInput.blur()
-    chatActive = false
-    e.stopImmediatePropagation()
-  }
-})
-
-// Prevent game input when typing, but let Enter and Escape through
-chatInput.addEventListener('keydown', (e) => {
-  if (e.code !== 'Enter' && e.code !== 'Escape') e.stopPropagation()
-})
-chatInput.addEventListener('keyup', (e) => {
-  if (e.code !== 'Enter' && e.code !== 'Escape') e.stopPropagation()
-})
+initChat({ character, player, triggerEmote, toggleFpsMode })
 
 // --- GUI Menu (Esc or Start button) ---
-const menuEl = document.createElement('div')
-menuEl.id = 'game-menu'
-menuEl.className = 'hidden'
-menuEl.innerHTML = `
-  <div class="menu-panel">
-    <h2>Menu</h2>
-    <button class="menu-btn" data-action="resume">Resume</button>
-    <button class="menu-btn" data-action="env-default">Default World</button>
-    <button class="menu-btn" data-action="env-beach">Beach</button>
-    <button class="menu-btn" data-action="env-forest">Forest</button>
-    <button class="menu-btn" data-action="env-city">City</button>
-    <div class="menu-divider"></div>
-    <button class="menu-btn" data-action="help">Controls Help</button>
-  </div>
-`
-document.body.appendChild(menuEl)
-
-let menuOpen = false
-
-function toggleMenu() {
-  menuOpen = !menuOpen
-  menuEl.className = menuOpen ? '' : 'hidden'
-}
-
-// Menu button clicks
-menuEl.addEventListener('click', (e) => {
-  const target = e.target as HTMLElement
-  const action = target.dataset.action
-  if (!action) return
-
-  if (action === 'resume') {
-    toggleMenu()
-  } else if (action.startsWith('env-')) {
-    const envName = action.slice(4) as import('./environment').EnvironmentType
-    switchEnvironment(envName)
-    toggleMenu()
-    addChatMessage(`* Switched to ${envName} environment`, 'system-msg')
-  } else if (action === 'help') {
-    addChatMessage('* Controls: WASD move | Right-drag orbit | Tab mode | E emotes | Enter chat | G interact | Z prone | Space jump | Shift sprint | Esc menu', 'system-msg')
-    toggleMenu()
-  }
-})
-
-// Esc opens menu (when not in chat)
-document.addEventListener('keydown', (e) => {
-  if (e.code === 'Escape' && !chatActive) {
-    toggleMenu()
-  }
-})
+initMenu({ switchEnvironment })
 
 // --- Environment switching ---
 import { ENVIRONMENTS, createWater, animateWater, createTree, createPalmTree, scatter, loadGroundTexture, resetGroundToVertexColors, type EnvironmentType } from './environment'

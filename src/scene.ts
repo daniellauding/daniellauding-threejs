@@ -1,0 +1,149 @@
+import * as THREE from 'three'
+
+// --- Scene setup ---
+export const canvas = document.getElementById('canvas') as HTMLCanvasElement
+export const scene = new THREE.Scene()
+
+// --- Sky gradient (warm sunset vibes) ---
+scene.background = new THREE.Color(0x0f0c29)
+scene.fog = new THREE.FogExp2(0x1a1a3e, 0.012)
+
+export const camera = new THREE.PerspectiveCamera(60, window.innerWidth / window.innerHeight, 0.1, 1000)
+export const renderer = new THREE.WebGLRenderer({ canvas, antialias: true })
+renderer.setSize(window.innerWidth, window.innerHeight)
+const isCoarsePointer = window.matchMedia('(pointer: coarse)').matches
+renderer.setPixelRatio(Math.min(window.devicePixelRatio, isCoarsePointer ? 1.5 : 2))
+renderer.shadowMap.enabled = true
+renderer.shadowMap.type = isCoarsePointer ? THREE.PCFShadowMap : THREE.PCFSoftShadowMap
+renderer.toneMapping = THREE.ACESFilmicToneMapping
+renderer.toneMappingExposure = 1.2
+
+// --- Lighting (warm sunset + cool fill) ---
+scene.add(new THREE.AmbientLight(0x6b5b8a, 1.0))
+scene.add(new THREE.HemisphereLight(0xffa86b, 0x2a2a5e, 0.6)) // warm sky, cool ground
+
+export const dirLight = new THREE.DirectionalLight(0xffcc88, 2.5)
+dirLight.position.set(15, 25, 10)
+dirLight.castShadow = true
+const shadowMapSize = isCoarsePointer ? 1024 : 2048
+dirLight.shadow.mapSize.set(shadowMapSize, shadowMapSize)
+dirLight.shadow.camera.near = 0.5
+dirLight.shadow.camera.far = 100
+dirLight.shadow.camera.left = -30
+dirLight.shadow.camera.right = 30
+dirLight.shadow.camera.top = 30
+dirLight.shadow.camera.bottom = -30
+scene.add(dirLight)
+
+const fillLight = new THREE.DirectionalLight(0x6b8aff, 0.6)
+fillLight.position.set(-10, 8, -5)
+scene.add(fillLight)
+
+const rimLight = new THREE.DirectionalLight(0xff6b9d, 0.4)
+rimLight.position.set(0, 3, -15)
+scene.add(rimLight)
+
+// --- Ground (gradient-ish via vertex colors) ---
+const groundGeo = new THREE.PlaneGeometry(200, 200, 32, 32)
+const groundColors = new Float32Array(groundGeo.attributes.position.count * 3)
+const groundPos = groundGeo.attributes.position
+for (let i = 0; i < groundPos.count; i++) {
+  const x = groundPos.getX(i)
+  const z = groundPos.getY(i) // Y in plane space = Z in world
+  const dist = Math.sqrt(x * x + z * z) / 100
+  // Center: warm teal, edges: deep purple
+  const r = THREE.MathUtils.lerp(0.15, 0.08, Math.min(dist, 1))
+  const g = THREE.MathUtils.lerp(0.22, 0.10, Math.min(dist, 1))
+  const b = THREE.MathUtils.lerp(0.28, 0.18, Math.min(dist, 1))
+  groundColors[i * 3] = r
+  groundColors[i * 3 + 1] = g
+  groundColors[i * 3 + 2] = b
+}
+groundGeo.setAttribute('color', new THREE.BufferAttribute(groundColors, 3))
+
+export const ground = new THREE.Mesh(
+  groundGeo,
+  new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.85, metalness: 0.05 })
+)
+ground.rotation.x = -Math.PI / 2
+ground.receiveShadow = true
+scene.add(ground)
+
+export const grid = new THREE.GridHelper(200, 80, 0x4a3a6e, 0x2a2a4e)
+grid.position.y = 0.01
+grid.material.opacity = 0.3
+grid.material.transparent = true
+scene.add(grid)
+
+// --- Skybox gradient (big sphere) ---
+const skyGeo = new THREE.SphereGeometry(400, 32, 32)
+const skyColors = new Float32Array(skyGeo.attributes.position.count * 3)
+for (let i = 0; i < skyGeo.attributes.position.count; i++) {
+  const y = skyGeo.attributes.position.getY(i)
+  const t = (y / 400 + 1) * 0.5 // 0 = bottom, 1 = top
+  // Bottom: deep indigo → mid: purple → top: warm orange
+  const r = THREE.MathUtils.lerp(0.06, 0.35, t * t)
+  const g = THREE.MathUtils.lerp(0.05, 0.15, t)
+  const b = THREE.MathUtils.lerp(0.16, 0.25, Math.sqrt(t))
+  skyColors[i * 3] = r
+  skyColors[i * 3 + 1] = g
+  skyColors[i * 3 + 2] = b
+}
+skyGeo.setAttribute('color', new THREE.BufferAttribute(skyColors, 3))
+export const sky = new THREE.Mesh(
+  skyGeo,
+  new THREE.MeshBasicMaterial({ vertexColors: true, side: THREE.BackSide })
+)
+scene.add(sky)
+
+// --- Decorative objects ---
+export const sceneObjects: THREE.Mesh[] = []
+
+// --- Collision registry (cached AABBs, refreshed only when objects move) ---
+export interface Collidable {
+  obj: THREE.Object3D
+  box: THREE.Box3
+  center: THREE.Vector3
+  radius: number
+}
+export const collidables: Collidable[] = []
+
+function refreshCollidable(c: Collidable) {
+  c.box.setFromObject(c.obj)
+  c.box.getCenter(c.center)
+  const sx = c.box.max.x - c.box.min.x
+  const sz = c.box.max.z - c.box.min.z
+  c.radius = Math.max(sx, sz) * 0.5
+}
+
+export function registerCollidable(obj: THREE.Object3D) {
+  const c: Collidable = { obj, box: new THREE.Box3(), center: new THREE.Vector3(), radius: 0 }
+  refreshCollidable(c)
+  collidables.push(c)
+}
+
+export function refreshCollidableFor(obj: THREE.Object3D) {
+  const c = collidables.find(c => c.obj === obj)
+  if (c) refreshCollidable(c)
+}
+const shapes = [
+  { geo: new THREE.BoxGeometry(2, 2, 2), pos: [8, 1, -5], color: 0xff6b6b },
+  { geo: new THREE.SphereGeometry(1.2, 32, 32), pos: [-6, 1.2, -8], color: 0x6bcfff },
+  { geo: new THREE.ConeGeometry(1, 3, 8), pos: [4, 1.5, -12], color: 0x6bff8b },
+  { geo: new THREE.TorusGeometry(1, 0.4, 16, 32), pos: [-10, 1.5, 3], color: 0xffb86b },
+  { geo: new THREE.CylinderGeometry(0.8, 0.8, 4, 16), pos: [12, 2, -15], color: 0xd66bff },
+  { geo: new THREE.OctahedronGeometry(1.5), pos: [-4, 1.5, -18], color: 0xff6bdb },
+  { geo: new THREE.IcosahedronGeometry(1.2), pos: [15, 1.2, 5], color: 0x6bffd6 },
+  { geo: new THREE.TorusKnotGeometry(1, 0.3, 64, 16), pos: [-12, 2, -12], color: 0xffff6b },
+] as const
+
+shapes.forEach(({ geo, pos, color }) => {
+  const mat = new THREE.MeshStandardMaterial({ color, roughness: 0.3, metalness: 0.6 })
+  const mesh = new THREE.Mesh(geo, mat)
+  mesh.position.set(pos[0], pos[1], pos[2])
+  mesh.castShadow = true
+  mesh.receiveShadow = true
+  scene.add(mesh)
+  sceneObjects.push(mesh)
+  registerCollidable(mesh)
+})

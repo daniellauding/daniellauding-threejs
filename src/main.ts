@@ -283,6 +283,7 @@ document.addEventListener('pointerlockchange', () => {
 canvas.addEventListener('mousemove', (e) => {
   const isFpsLocked = fpsMode && document.pointerLockElement === canvas
   if (!isRightMouseDown && !isFpsLocked) return
+  if (isAiming && !fpsMode) return
   const sensitivity = 0.003
 
   if (fpsMode) {
@@ -386,9 +387,11 @@ canvas.addEventListener('mousedown', async (e) => {
     isAiming = true
     camera.fov = 30
     camera.updateProjectionMatrix()
-    // Switch to aim animation
+    // Switch to aim animation (re-check state after await: rapid release or drop may have happened)
     await character.loadEmote(interactionAnims.rifleAim)
-    character.playEmote(interactionAnims.rifleAim)
+    if (isAiming && interactions.activeItem?.config.type === 'hold') {
+      character.playEmote(interactionAnims.rifleAim)
+    }
   }
 })
 canvas.addEventListener('mouseup', async (e) => {
@@ -396,9 +399,11 @@ canvas.addEventListener('mouseup', async (e) => {
     isAiming = false
     camera.fov = fpsMode ? 90 : 60
     camera.updateProjectionMatrix()
-    // Back to hold animation
+    // Back to hold animation (re-check state after await: re-aim or drop may have happened)
     await character.loadEmote(interactionAnims.rifleHold)
-    character.playEmote(interactionAnims.rifleHold)
+    if (!isAiming && interactions.activeItem?.config.type === 'hold') {
+      character.playEmote(interactionAnims.rifleHold)
+    }
   }
 })
 

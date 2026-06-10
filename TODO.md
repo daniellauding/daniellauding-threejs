@@ -36,7 +36,7 @@ Each item = one iteration = one focused commit. Worked top to bottom.
 
 - [x] 14. **Split main.ts: extract scene + UI modules.** Create src/scene.ts (renderer, camera, lights, sky, ground, grid, decorative shapes — main.ts lines ~7-123, export what main needs), src/ui/chat.ts (chat log/input/commands/speech bubble), src/ui/emotePanel.ts, src/ui/menu.ts. Wire imports; keep behavior identical. Cross-module needs (e.g. chat needs triggerEmote) solved with explicit function params or small callback registration — no circular imports. Success: main.ts shrinks by those sections, modules compile cleanly, `npm run build` passes, no circular import warnings.
 
-- [ ] 15. **Split main.ts: extract input + game loop.** Create src/input/keyboard.ts (keys map, mouse orbit, pointer lock, camera mode switching), src/input/touch.ts (joystick + bar buttons), src/input/gamepad.ts (polling + quick chat), and src/loop.ts (update() physics/camera/collision + animate()). main.ts becomes a composition root (<100 lines): imports, boot, character/interactable loading. Success: main.ts under ~150 lines; all modes (free/classic/FPS), touch, gamepad code compiles; build passes.
+- [x] 15. **Split main.ts: extract input + game loop.** Create src/input/keyboard.ts (keys map, mouse orbit, pointer lock, camera mode switching), src/input/touch.ts (joystick + bar buttons), src/input/gamepad.ts (polling + quick chat), and src/loop.ts (update() physics/camera/collision + animate()). main.ts becomes a composition root (<100 lines): imports, boot, character/interactable loading. Success: main.ts under ~150 lines; all modes (free/classic/FPS), touch, gamepad code compiles; build passes.
 
 ## D. Tooling, assets, a11y
 

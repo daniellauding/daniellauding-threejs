@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { scene, ground, sky, dirLight } from './scene'
 
 export type EnvironmentType = 'default' | 'beach' | 'forest' | 'city'
 
@@ -260,3 +261,74 @@ export function resetGroundToVertexColors(ground: THREE.Mesh, baseColor: number)
 }
 
 export { ENVIRONMENTS, type EnvironmentConfig }
+
+// --- Environment switching ---
+export const envState = { currentEnv: 'default' as EnvironmentType, waterMesh: null as THREE.Mesh | null }
+let envObjects: THREE.Object3D[] = []
+
+export function switchEnvironment(envType: EnvironmentType) {
+  const config = ENVIRONMENTS[envType]
+  envState.currentEnv = envType
+
+  // Remove old env objects
+  for (const obj of envObjects) {
+    scene.remove(obj)
+    obj.traverse((child: THREE.Object3D) => {
+      if ((child as THREE.Mesh).isMesh) {
+        const m = child as THREE.Mesh
+        if (m.geometry) m.geometry.dispose()
+        if (m.material) {
+          const mats = Array.isArray(m.material) ? m.material : [m.material]
+          mats.forEach(mat => mat.dispose())
+        }
+      }
+    })
+  }
+  envObjects = []
+
+  // Remove old water
+  if (envState.waterMesh) {
+    scene.remove(envState.waterMesh)
+    envState.waterMesh.geometry.dispose()
+    const waterMats = Array.isArray(envState.waterMesh.material) ? envState.waterMesh.material : [envState.waterMesh.material]
+    waterMats.forEach(mat => mat.dispose())
+    envState.waterMesh = null
+  }
+
+  // Update ground: texture or vertex colors
+  if (config.groundTexture) {
+    loadGroundTexture(config.groundTexture, ground)
+  } else {
+    resetGroundToVertexColors(ground, config.groundColor)
+  }
+
+  // Update fog
+  scene.fog = new THREE.FogExp2(config.fogColor, config.fogDensity)
+
+  // Update sky
+  const skyColors = sky.geometry.attributes.color
+  for (let i = 0; i < sky.geometry.attributes.position.count; i++) {
+    const y = sky.geometry.attributes.position.getY(i)
+    const t = (y / 400 + 1) * 0.5
+    skyColors.setXYZ(i,
+      THREE.MathUtils.lerp(config.skyBottomColor[0], config.skyTopColor[0], t * t),
+      THREE.MathUtils.lerp(config.skyBottomColor[1], config.skyTopColor[1], t),
+      THREE.MathUtils.lerp(config.skyBottomColor[2], config.skyTopColor[2], Math.sqrt(t))
+    )
+  }
+  skyColors.needsUpdate = true
+
+  // Update lighting
+  dirLight.color.set(config.sunColor)
+  dirLight.intensity = config.sunIntensity
+  dirLight.position.copy(config.sunPosition)
+
+  // Add environment-specific objects
+  if (envType === 'beach') {
+    envState.waterMesh = createWater(200)
+    scene.add(envState.waterMesh)
+    envObjects.push(...scatter(() => createPalmTree(4 + Math.random() * 3), 15, 80, scene, 8))
+  } else if (envType === 'forest') {
+    envObjects.push(...scatter(() => createTree(2 + Math.random() * 3), 40, 80, scene, 6))
+  }
+}

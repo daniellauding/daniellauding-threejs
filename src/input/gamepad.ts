@@ -1,0 +1,188 @@
+import { addChatMessage, handleChatCommand, showSpeechBubble } from '../ui/chat'
+import { emotePanel } from '../ui/emotePanel'
+import { toggleMenu, isMenuOpen, menuEl } from '../ui/menu'
+import { keys, cam, cycleCameraMode } from './keyboard'
+import { joystick } from './touch'
+
+// --- Gamepad support ---
+const gamepadState: {
+  connected: boolean; index: number;
+  prev: Record<number, boolean>;
+  menuIndex?: number; emoteIndex?: number;
+} = {
+  connected: false, index: -1,
+  prev: {},
+}
+
+// Quick-chat options for gamepad users (no keyboard needed)
+const QUICK_CHATS = [
+  'Hello!', 'GG!', 'Nice!', 'Thanks!', 'Bye!',
+  '/dance', '/backflip', '/box', '/sleep', '/spin',
+]
+let quickChatOpen = false
+let quickChatIndex = 0
+
+export function initGamepad() {
+  window.addEventListener('gamepadconnected', (e) => {
+    gamepadState.connected = true
+    gamepadState.index = e.gamepad.index
+    addChatMessage(`* Gamepad connected: ${e.gamepad.id}`, 'system-msg')
+  })
+
+  window.addEventListener('gamepaddisconnected', () => {
+    gamepadState.connected = false
+    gamepadState.index = -1
+    joystick.x = 0
+    joystick.y = 0
+    joystick.active = false
+    keys['GamepadSprint'] = false
+    keys['GamepadA'] = false
+    addChatMessage('* Gamepad disconnected', 'system-msg')
+  })
+
+  document.body.appendChild(quickChatEl)
+}
+
+export function pollGamepad() {
+  if (!gamepadState.connected) return
+  const gp = navigator.getGamepads()[gamepadState.index]
+  if (!gp) return
+
+  // Left stick = movement (axes 0, 1)
+  const deadzone = 0.15
+  const lx = Math.abs(gp.axes[0]) > deadzone ? gp.axes[0] : 0
+  const ly = Math.abs(gp.axes[1]) > deadzone ? gp.axes[1] : 0
+  joystick.x = lx
+  joystick.y = ly
+  joystick.active = lx !== 0 || ly !== 0
+
+  // Right stick = camera (axes 2, 3)
+  const rx = Math.abs(gp.axes[2]) > deadzone ? gp.axes[2] : 0
+  const ry = Math.abs(gp.axes[3]) > deadzone ? gp.axes[3] : 0
+  if (rx !== 0 || ry !== 0) {
+    cam.yaw -= rx * 0.04
+    cam.pitch += ry * 0.04
+    cam.pitch = Math.max(-Math.PI / 6, Math.min(Math.PI / 2.2, cam.pitch))
+  }
+
+  // Helper: detect button press (not hold)
+  function pressed(i: number): boolean {
+    const now = gp!.buttons[i]?.pressed || false
+    const was = gamepadState.prev[i] || false
+    gamepadState.prev[i] = now
+    return now && !was
+  }
+
+  // --- Context-sensitive controls ---
+  // (uses module-level emotePanel const — avoids per-frame getElementById)
+  const emoteOpen = !emotePanel.classList.contains('hidden')
+
+  // Clear gameplay gamepad keys when in any UI
+  if (isMenuOpen() || quickChatOpen || emoteOpen) {
+    keys['GamepadA'] = false
+    keys['GamepadSprint'] = false
+  }
+
+  if (isMenuOpen()) {
+    // IN MENU: D-pad navigates, A selects
+    const btns = menuEl.querySelectorAll<HTMLButtonElement>('.menu-btn')
+    const menuIndex = gamepadState.menuIndex ?? 0
+
+    if (pressed(12)) gamepadState.menuIndex = Math.max(0, menuIndex - 1) // D-up
+    if (pressed(13)) gamepadState.menuIndex = Math.min(btns.length - 1, menuIndex + 1) // D-down
+
+    // Highlight current
+    btns.forEach((b, i) => b.classList.toggle('active', i === (gamepadState.menuIndex ?? 0)))
+
+    if (pressed(0)) btns[gamepadState.menuIndex ?? 0]?.click() // A = select
+    if (pressed(1)) toggleMenu() // B = close
+
+  } else if (quickChatOpen) {
+    // IN QUICK-CHAT: D-pad picks, A sends, B closes
+    if (pressed(12)) quickChatIndex = (quickChatIndex - 1 + QUICK_CHATS.length) % QUICK_CHATS.length // D-up
+    if (pressed(13)) quickChatIndex = (quickChatIndex + 1) % QUICK_CHATS.length // D-down
+
+    updateQuickChatUI()
+
+    if (pressed(0)) { // A = send
+      const msg = QUICK_CHATS[quickChatIndex]
+      if (msg.startsWith('/')) {
+        handleChatCommand(msg)
+      } else {
+        showSpeechBubble(msg, false)
+      }
+      quickChatOpen = false
+      updateQuickChatUI()
+    }
+    if (pressed(1)) { // B = close
+      quickChatOpen = false
+      updateQuickChatUI()
+    }
+
+  } else if (emoteOpen) {
+    // IN EMOTE PANEL: D-pad navigates, A triggers, B closes
+    const emoteBtns = emotePanel.querySelectorAll<HTMLButtonElement>('.emote-btn')
+    const ei = gamepadState.emoteIndex ?? 0
+
+    if (pressed(12)) gamepadState.emoteIndex = Math.max(0, ei - 4) // D-up (grid row)
+    if (pressed(13)) gamepadState.emoteIndex = Math.min(emoteBtns.length - 1, ei + 4) // D-down
+    if (pressed(14)) gamepadState.emoteIndex = Math.max(0, ei - 1) // D-left
+    if (pressed(15)) gamepadState.emoteIndex = Math.min(emoteBtns.length - 1, ei + 1) // D-right
+
+    emoteBtns.forEach((b, i) => b.classList.toggle('gp-focus', i === (gamepadState.emoteIndex ?? 0)))
+
+    if (pressed(0)) emoteBtns[gamepadState.emoteIndex ?? 0]?.click() // A = select
+    if (pressed(1)) emotePanel.classList.add('hidden') // B = close
+
+  } else {
+    // GAMEPLAY: normal controls
+    // A = jump (gamepad tracks separately so keyboard isn't overridden)
+    keys['GamepadA'] = gp.buttons[0]?.pressed || false
+
+    if (pressed(1)) { // B = emote panel
+      gamepadState.emoteIndex = 0
+      emotePanel.classList.toggle('hidden')
+    }
+
+    if (pressed(2)) { // X = quick chat (gamepad-friendly, no keyboard needed)
+      quickChatOpen = true
+      quickChatIndex = 0
+      updateQuickChatUI()
+    }
+
+    if (pressed(3)) { // Y = cycle camera mode
+      cycleCameraMode()
+    }
+
+    if (pressed(12)) cam.frontView = !cam.frontView // D-up = front view
+
+    if (pressed(9)) toggleMenu() // Start = menu
+  }
+
+  // Triggers = sprint (gamepad tracks separately)
+  keys['GamepadSprint'] = gp.buttons[6]?.pressed || gp.buttons[7]?.pressed || false
+}
+
+// --- Quick chat UI (for gamepad) ---
+const quickChatEl = document.createElement('div')
+quickChatEl.id = 'quick-chat'
+quickChatEl.className = 'hidden'
+
+let lastQuickChatOpen = false
+let lastQuickChatIndex = -1
+
+function updateQuickChatUI() {
+  // Skip DOM writes when nothing changed since last call
+  if (quickChatOpen === lastQuickChatOpen && quickChatIndex === lastQuickChatIndex) return
+  lastQuickChatOpen = quickChatOpen
+  lastQuickChatIndex = quickChatIndex
+
+  if (!quickChatOpen) {
+    quickChatEl.className = 'hidden'
+    return
+  }
+  quickChatEl.className = ''
+  quickChatEl.innerHTML = QUICK_CHATS.map((msg, i) =>
+    `<div class="qc-item${i === quickChatIndex ? ' active' : ''}">${msg}</div>`
+  ).join('')
+}

@@ -66,6 +66,11 @@ const camOffset = new THREE.Vector3()
 const lookDir = new THREE.Vector3()
 const lookTarget = new THREE.Vector3()
 
+// Skateboard ride state (smoothed lean/pitch)
+let boardLean = 0
+let boardPitch = 0
+let prevBoardYaw = 0
+
 function update(delta: number) {
   const { player, character, interactions, state, env } = deps
 
@@ -291,18 +296,24 @@ function update(delta: number) {
   // Update held/ridden objects to follow player in world space
   if (state.isRiding && state.ridingItem?.model) {
     const rideModel = state.ridingItem.model
-    // Skateboard under player's feet, facing movement direction
-    rideModel.position.set(player.position.x, 0, player.position.z)
-    rideModel.rotation.set(0, player.facingYaw, 0)
-    // Keep the auto-calculated scale from load()
+    const rideH = state.ridingItem.config.rideHeight ?? 0
 
-    // Spin wheels
-    if (horizontalSpeed > 0.5) {
-      rideModel.traverse((child: THREE.Object3D) => {
-        if ((child as THREE.Mesh).isMesh && child !== rideModel) {
-          child.rotation.x += delta * horizontalSpeed * 2
-        }
-      })
+    // Board under the player's feet — follows jumps (ollie) too
+    rideModel.position.set(player.position.x, Math.max(player.position.y - rideH, 0), player.position.z)
+
+    // Lean into turns (yaw change rate) + nose up while airborne
+    const yawRate = (player.facingYaw - prevBoardYaw) / Math.max(delta, 0.0001)
+    prevBoardYaw = player.facingYaw
+    const targetLean = THREE.MathUtils.clamp(yawRate * 0.1, -0.3, 0.3)
+    boardLean += (targetLean - boardLean) * Math.min(10 * delta, 1)
+    const targetPitch = player.isGrounded ? 0 : -0.25
+    boardPitch += (targetPitch - boardPitch) * Math.min(12 * delta, 1)
+    rideModel.rotation.set(boardPitch, player.facingYaw, boardLean)
+
+    // Spin only the wheels, around their axles
+    const wheels = rideModel.userData.wheels as THREE.Mesh[] | undefined
+    if (wheels && horizontalSpeed > 0.5) {
+      for (const wheel of wheels) wheel.rotation.x += delta * horizontalSpeed * 8
     }
   }
 

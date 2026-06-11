@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { type InteractableConfig } from '../interactable'
+import { buildSkateboard } from '../models/skateboard'
 
 export interface InteractableSpawn {
   config: InteractableConfig
@@ -27,10 +28,10 @@ export const INTERACTABLES: InteractableSpawn[] = [
   },
   {
     config: {
-      name: 'Skateboard', type: 'ride', modelPath: '/models/objects/skateboard.glb',
-      scale: 0.15, speedMultiplier: 2.5, // 0.15m tall (board is flat)
+      name: 'Skateboard', type: 'ride', buildModel: buildSkateboard,
+      speedMultiplier: 2.5,
       promptText: 'Press G to ride',
-      rideHeight: 0.1, // stand on board
+      rideHeight: 0.11, // deck top height — player stands on the board
     },
     spawnPosition: new THREE.Vector3(0, 0, -10),
   },

@@ -19,7 +19,10 @@ export function scaleToHeight(obj: THREE.Object3D, meters: number): number {
 
 export interface InteractableConfig {
   name: string
-  modelPath: string
+  /** GLB to load — or use buildModel instead for a procedural mesh */
+  modelPath?: string
+  /** Procedural model factory, built at real-world scale (skips auto-scaling) */
+  buildModel?: () => THREE.Object3D
   type: InteractionType
   /** For 'hold': which bone to attach to (e.g. 'RightHand') */
   attachBone?: string
@@ -56,20 +59,23 @@ export class Interactable {
   }
 
   async load(scene: THREE.Scene, position: THREE.Vector3): Promise<void> {
-    const loader = new GLTFLoader()
-    loader.setMeshoptDecoder(MeshoptDecoder)
-    const gltf = await new Promise<any>((resolve, reject) => {
-      loader.load(this.config.modelPath, resolve, undefined, reject)
-    })
+    let model: THREE.Object3D
+    if (this.config.buildModel) {
+      model = this.config.buildModel()
+    } else {
+      const loader = new GLTFLoader()
+      loader.setMeshoptDecoder(MeshoptDecoder)
+      const gltf = await new Promise<any>((resolve, reject) => {
+        loader.load(this.config.modelPath!, resolve, undefined, reject)
+      })
+      model = gltf.scene
 
-    const model = gltf.scene
+      // Auto-scale to target height using config.scale as target height in meters
+      // (e.g. scale=0.5 means the object should be 0.5m tall)
+      const targetHeight = this.config.scale || 1 // meters
+      scaleToHeight(model, targetHeight)
+    }
     this.model = model
-
-    // Auto-scale to target height using config.scale as target height in meters
-    // (e.g. scale=0.5 means the object should be 0.5m tall)
-    const targetHeight = this.config.scale || 1 // meters
-    const autoScale = scaleToHeight(model, targetHeight)
-    console.log(`${this.config.name}: scale ${autoScale.toFixed(4)} (target ${targetHeight}m)`)
 
     // Position on ground (feet at y=0)
     const box = new THREE.Box3().setFromObject(model)
@@ -144,7 +150,7 @@ export class Interactable {
     this.model.position.y = 0
     this.model.rotation.set(0, 0, 0)
     // Restore the auto-calculated world scale (bone parenting altered it)
-    scaleToHeight(this.model, this.config.scale || 1)
+    if (!this.config.buildModel) scaleToHeight(this.model, this.config.scale || 1)
     this.isActive = false
   }
 

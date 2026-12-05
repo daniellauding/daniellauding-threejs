@@ -54,6 +54,15 @@ export class Me {
   /** Walk here when no key is held (touch "go there", strip wander); cleared on arrival */
   steer: THREE.Vector3 | null = null
   steerRun = false
+  /** Analog input from a drag or on-screen buttons: x right, y towards the viewer (screen), run */
+  pad: { x: number; y: number; run: boolean } | null = null
+  /** Talking (speech bubble) until this clock time: stands still facing the camera */
+  talkUntil = -1
+  /** Edge of the picture: steps in this direction are refused for a moment */
+  private blockDir = new THREE.Vector3()
+  private blockedUntil = -1
+  /** Yaw that faces the current camera (set by the mount: strip and orbit differ) */
+  faceCamera: () => number = () => 0
   /** Strip: only left/right, no depth */
   lane = false
   /** Chair available (hidden in the strip) */
@@ -125,6 +134,22 @@ export class Me {
     return ['idle', 'walk', 'run', 'duck', 'sneak', 'dance', 'wave', 'drinking'].includes(this.state)
   }
 
+  /** The mount refused this frame's step (it would leave the picture) */
+  blockStep(dx: number, dz: number) {
+    const len = Math.hypot(dx, dz)
+    if (len < 1e-6) return
+    this.blockDir.set(dx / len, 0, dz / len)
+    this.blockedUntil = this.clock + 0.25
+    this.vel.x = 0
+    this.vel.z = 0
+  }
+
+  /** Any steering input right now (keys, drag, on-screen buttons) */
+  steering() {
+    const a = this.axis()
+    return a.x !== 0 || a.y !== 0
+  }
+
   get seatedNow() {
     return !!STATES[this.state].seated
   }
@@ -141,7 +166,7 @@ export class Me {
   }
 
   /** Emote wheel / shortcuts. Returns false when it can't happen here. */
-  emote(name: 'dance' | 'coffee' | 'sit' | 'lean' | 'sleep' | 'wave'): boolean {
+  emote(name: 'dance' | 'coffee' | 'sit' | 'lean' | 'sleep' | 'wave' | 'lie'): boolean {
     this.lastInput = this.clock
     const seated = this.seatedNow
     switch (name) {
@@ -150,6 +175,9 @@ export class Me {
         return this.go(this.state === 'dance' ? 'idle' : 'dance')
       case 'wave':
         return !seated && this.go('wave')
+      case 'lie':
+        if (seated) return false
+        return this.state === 'lying' ? this.go('idle') : this.grounded && this.go('lying')
       case 'coffee':
         if (seated) return ['seated', 'ridingChair', 'leaningBack'].includes(this.state) && this.go('sipping')
         return this.grounded && this.go('drinking')
@@ -242,7 +270,7 @@ export class Me {
   /** Camera-relative input → world direction (unit or zero) */
   inputDir(out: THREE.Vector3) {
     const { x, y } = this.axis()
-    if (this.lane) return out.set(x, 0, 0)
+    if (this.lane) return out.set(Math.sign(x), 0, 0)
     this.rig.floorBasis(_fwd, _right)
     out.set(0, 0, 0).addScaledVector(_fwd, -y).addScaledVector(_right, x)
     if (out.lengthSq() > 0) out.normalize()
@@ -252,6 +280,10 @@ export class Me {
   /** Key axis; in the strip there is no depth */
   axis() {
     const a = this.keys.axis()
+    if (!a.x && !a.y && this.pad) {
+      a.x = this.pad.x
+      a.y = this.pad.y
+    }
     if (this.lane) a.y = 0
     return a
   }
@@ -264,9 +296,11 @@ export class Me {
   /** Walk/run/sneak on the floor or the desk. Returns the locomotion state the input asks for. */
   groundMove(dt: number): Loco | 'fall' {
     const dir = this.inputDir(_dir)
-    let run = this.keys.shift
+    let run = this.keys.shift || (!!this.pad?.run && !this.keys.anyDown())
     let ease = 1
+    const talking = this.clock < this.talkUntil
     if (dir.lengthSq() > 0) this.steer = null
+    else if (talking) this.steer = null
     else if (this.steer) {
       dir.set(this.steer.x - this.pos.x, 0, this.steer.z - this.pos.z)
       if (this.lane) dir.z = 0
@@ -280,6 +314,8 @@ export class Me {
         ease = Math.min(1, d * 2.5)
       }
     }
+    // at the edge of the picture: stand still instead of walking on the spot
+    if (this.clock < this.blockedUntil && dir.dot(this.blockDir) > 0.2) dir.set(0, 0, 0)
     const moving = dir.lengthSq() > 0
     const duck = this.keys.duck
     const speed = (duck ? SPEED.sneak : run ? SPEED.run : SPEED.walk) * ease
@@ -288,8 +324,9 @@ export class Me {
     this.vel.z += (dir.z * speed - this.vel.z) * a
     if (!moving && this.vel.lengthSq() < 0.0004) this.vel.set(0, 0, 0)
     if (moving) this.turnTo(Math.atan2(dir.x, dir.z), dt)
-    // strip: standing still, he turns to face the viewer
-    else if (this.lane && this.t > 0.6 && this.state === 'idle') this.turnTo(0, dt * 0.35)
+    // talking, or (strip) standing still: turn to face the viewer
+    else if (talking && this.state === 'idle') this.turnTo(this.faceCamera(), dt * 0.8)
+    else if (this.lane && this.t > 0.6 && this.state === 'idle') this.turnTo(this.faceCamera(), dt * 0.35)
     if (dt > 0) {
       const ground = moveBody(this.pos, this.vel.x * dt, this.vel.z * dt, this.desk, this.bounds)
       if (ground < this.pos.y - 0.05) return 'fall'
@@ -649,6 +686,18 @@ export class Me {
     if (this.reclineW > 0.002 && seatW > 0.001) {
       root.updateMatrixWorld(true)
       recline(av, this.reclineW)
+    }
+
+    // lying: the clip ends propped ~20 cm up; settle the body onto the floor
+    if (this.state === 'lying') {
+      root.updateMatrixWorld(true)
+      av.boneWorld('Hips', _h)
+      // only the last few cm (never while the clip is still on its way down)
+      const drop = THREE.MathUtils.clamp(_h.y - this.pos.y - 0.11, 0, 0.1)
+      if (drop > 0) {
+        root.position.y -= drop
+        root.updateMatrixWorld(true)
+      }
     }
 
     // 8. typing at the desk

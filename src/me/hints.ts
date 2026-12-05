@@ -9,9 +9,8 @@ const SPACE = 'Space'
 export type HintStyle = 'keys' | 'touch'
 
 /** Touch: one quiet line per situation (gestures, not keys) */
-function touchHints(m: Me): Hint[] {
-  if (m.seatedNow) return [['', 'tryck på stolen för att resa dig · svep för att gå', 'tap the chair to stand up · swipe to walk']]
-  return [['', 'svep för att gå · tryck på mig eller stolen · dra för att vrida, nyp för att zooma', 'swipe to walk · tap me or the chair · drag to turn, pinch to zoom']]
+function touchHints(_m: Me): Hint[] {
+  return [['', 'två fingrar vrider och zoomar · håll på mig för fler', 'two fingers turn and zoom · hold me for more']]
 }
 
 /** Only what works right now – changes with state and what he stands next to */
@@ -94,6 +93,20 @@ export const HINT_CSS = `
 .me-hints kbd{font:inherit;font-weight:600}
 .me-root:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
 .me-hints[hidden]{display:none}
+.me-root.me-has-bar .me-hints{bottom:74px}
+.me-bar{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:3;display:flex;gap:4px;padding:5px;border-radius:999px;
+  background:color-mix(in oklab,var(--bg,#fff) 84%,transparent);backdrop-filter:blur(12px);
+  box-shadow:0 10px 24px -12px rgb(40 20 90 / .35),0 0 0 1px color-mix(in oklab,var(--ink,#2a2140) 6%,transparent);touch-action:none;user-select:none;-webkit-user-select:none}
+.me-bar[hidden]{display:none}
+.me-bar button{min-width:44px;height:44px;padding:0 12px;border:0;border-radius:999px;background:transparent;color:var(--ink,#2a2140);cursor:pointer;
+  font:600 14px/1 var(--body,system-ui,sans-serif);white-space:nowrap;touch-action:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
+.me-bar button:not(.me-bar-text){font-size:17px;padding:0}
+.me-bar button.on,.me-bar button:active{background:color-mix(in oklab,var(--ink,#2a2140) 10%,transparent)}
+.me-bar button:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
+.me-bubble{position:absolute;left:0;top:0;z-index:3;max-width:220px;margin-top:-12px;padding:8px 12px;border-radius:14px;pointer-events:none;
+  font:500 14px/1.35 var(--body,system-ui,sans-serif);color:var(--ink,#2a2140);background:color-mix(in oklab,var(--bg,#fff) 94%,transparent);
+  box-shadow:0 10px 24px -12px rgb(40 20 90 / .35),0 0 0 1px color-mix(in oklab,var(--ink,#2a2140) 6%,transparent)}
+.me-bubble[hidden]{display:none}
 .me-wheel{position:fixed;z-index:60;width:0;height:0}
 .me-wheel[hidden]{display:none}
 .me-wheel p{position:absolute;left:-22px;top:-22px;width:44px;height:44px;margin:0;border-radius:50%;display:grid;place-items:center;

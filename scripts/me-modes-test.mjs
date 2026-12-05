@@ -99,7 +99,7 @@ async function open(query, viewport, touch = false) {
   // emote wheel: only dance + coffee without a chair
   await page.keyboard.press('KeyT')
   const items = await page.evaluate(() => [...document.querySelectorAll('.me-wheel button')].map((b) => b.getAttribute('aria-label')))
-  check('strip: emote wheel shows dance + coffee only', items.length === 2, items)
+  check('strip: emote wheel without chair emotes', items.join() === 'Dansa,Kaffe,Vinka,Ligg ner', items)
   await page.screenshot({ path: path.join(OUT, 'strip-2-wheel.png'), clip: { x: 0, y: bar[0] - 220, width: 1280, height: bar[1] - bar[0] + 220 } })
   await page.keyboard.press('Digit2')
   await ev('d.step(1.2)')
@@ -128,6 +128,53 @@ async function open(query, viewport, touch = false) {
   await ctx.close()
 }
 
+// ---------------------------------------------------------------- hero: drag to walk, speech bubble, wave, lie
+{
+  const { page, ctx, ev, metrics } = await open('mode=hero', { width: 1280, height: 800 })
+  await ev('d.step(1)')
+  let m = await metrics()
+  // press on the floor right of him, drag further right → walks right; long drag runs
+  const [fx, fy] = await ev('return d.screenOf(me.pos.x + 1.2, 0, me.pos.z)')
+  await page.mouse.move(fx, fy)
+  await page.mouse.down()
+  await page.mouse.move(fx + 60, fy, { steps: 3 })
+  await ev('d.step(1)')
+  let m2 = await metrics()
+  check('hero: drag on the floor → walks that way', m2.state === 'walk' && m2.pos[0] > m.pos[0] + 0.5, { from: m.pos[0], to: m2.pos[0], state: m2.state })
+  await page.mouse.move(fx + 260, fy, { steps: 3 })
+  await ev('d.step(0.5)')
+  check('hero: long drag → runs', (await metrics()).state === 'run', (await metrics()).state)
+  await page.mouse.up()
+  await ev('d.step(0.6)')
+  check('hero: let go → stops', (await metrics()).state === 'idle', (await metrics()).state)
+
+  // speech bubble: stands still facing the camera, bubble above him
+  await ev(`me.reset(-0.9, 0.3, -1.4); me.steer = new d.three.Vector3(1, 0, 0.3); h.say('Hej! Välkommen in.', 3); d.step(1.5)`)
+  m = await metrics()
+  const camYaw = await ev('return me.faceCamera()')
+  const bub = await page.evaluate(() => { const b = document.querySelector('.me-bubble'); return { shown: !b.hidden, text: b.textContent } })
+  check('say: bubble shown', bub.shown && bub.text.startsWith('Hej'), bub)
+  check('say: stops (walk target dropped) and faces the camera', m.state === 'idle' && !m.steer && Math.abs(Math.atan2(Math.sin(m.yaw - camYaw), Math.cos(m.yaw - camYaw))) < 0.25, { state: m.state, yaw: m.yaw, camYaw })
+  await ev('d.view(0, 0.17, 7.6, [0.2, 0.85, -0.3])')
+  await page.screenshot({ path: path.join(OUT, 'hero-1-say.png') })
+  await ev('d.step(2)')
+  check('say: bubble goes away by itself', await page.evaluate(() => document.querySelector('.me-bubble').hidden))
+
+  // wave via the wheel: upper arm stays at/below the wing limit
+  await ev(`h.emote('wave')`)
+  const elev = await ev(`
+    let max = -9
+    for (let i = 0; i < 100; i++) { d.step(1/50); const av = me.avatar, T = d.three
+      const up = av.torsoUp(new T.Vector3()); for (const s of ['Left', 'Right']) {
+        const a = av.boneWorld(s + 'Arm', new T.Vector3()), b = av.boneWorld(s + 'ForeArm', new T.Vector3())
+        max = Math.max(max, Math.asin(b.sub(a).normalize().dot(up))) } }
+    return max`)
+  check('wave: upper arm never above the wing limit (0.12 rad + 0.02)', elev < 0.14, +elev.toFixed(3))
+  await ev('d.view(me.yaw, 0.12, 3.4, [me.pos.x, 1.0, me.pos.z]); d.step(0.01)')
+  await page.screenshot({ path: path.join(OUT, 'hero-2-wave.png') })
+  await ctx.close()
+}
+
 // ---------------------------------------------------------------- mobile (touch)
 {
   const { page, ctx, ev, metrics } = await open('mode=mobile', { width: 390, height: 844 }, true)
@@ -145,16 +192,6 @@ async function open(query, viewport, touch = false) {
     await touch('touchEnd', [])
   }
   const tap = async (x, y) => { await touch('touchStart', [[x, y]]); await sleep(40); await touch('touchEnd', []) }
-  /** A flick as one task of pointer events: CDP touch moves arrive 100+ ms apart under
-   *  swiftshader (more under load), which would read as a slow drag */
-  const flick = (x0, x1, y) => page.evaluate(([x0, x1, y]) => {
-    const cv = document.querySelector('#me canvas')
-    const o = { pointerId: 7, pointerType: 'touch', isPrimary: true, bubbles: true, clientY: y }
-    cv.dispatchEvent(new PointerEvent('pointerdown', { ...o, clientX: x0 }))
-    window.dispatchEvent(new PointerEvent('pointermove', { ...o, clientX: (x0 + x1) / 2 }))
-    window.dispatchEvent(new PointerEvent('pointermove', { ...o, clientX: x1 }))
-    window.dispatchEvent(new PointerEvent('pointerup', { ...o, clientX: x1 }))
-  }, [x0, x1, y])
 
   await ev('d.step(1)')
   let m = await metrics()
@@ -166,34 +203,65 @@ async function open(query, viewport, touch = false) {
   check('mobile: touch-action pan-y', await page.evaluate(() => getComputedStyle(document.querySelector('#me canvas')).touchAction === 'pan-y'))
   await page.screenshot({ path: path.join(OUT, 'mobile-0-start.png') })
 
-  // quick swipe right → walks right
+  // one finger on the scene belongs to the page: no walking, no turning
   const cy = rect[1] + rect[3] * 0.75
-  let x0 = m.pos[0]
-  await flick(120, 320, cy)
-  m = await metrics()
-  check('mobile: quick swipe sets a walk target', !!m.steer, m.steer)
-  await ev('d.step(2.5)')
-  m = await metrics()
-  check('mobile: swipe right → he walks right (camera-relative)', m.pos[0] > x0 + 1.2, { from: x0, to: m.pos[0], state: m.state })
-  await page.screenshot({ path: path.join(OUT, 'mobile-1-swipe.png') })
-
-  // short swipe left
-  x0 = m.pos[0]
-  await flick(250, 170, cy)
-  await ev('d.step(2.5)')
-  m = await metrics()
-  check('mobile: short swipe left → a short walk left', m.pos[0] < x0 - 0.6 && m.pos[0] > x0 - 2, { from: x0, to: m.pos[0] })
-
-  // slow one-finger drag → camera turns, he does not walk
   const yaw0 = await ev('return me.rig.yawT')
-  x0 = m.pos[0]
-  await drag([100, cy], [260, cy], 700, 14, 260)
+  let x0 = m.pos[0]
+  await drag([100, cy], [260, cy], 500, 10, 200)
   await ev('d.step(1)')
-  const yaw1 = await ev('return me.rig.yawT')
   m = await metrics()
-  check('mobile: slow drag turns the camera', Math.abs(yaw1 - yaw0) > 0.6, { yaw0, yaw1 })
-  check('mobile: slow drag does not walk', !m.steer && Math.abs(m.pos[0] - x0) < 0.05, { x0, x: m.pos[0] })
-  await page.screenshot({ path: path.join(OUT, 'mobile-2-orbit.png') })
+  const yaw1 = await ev('return me.rig.yawT')
+  check('mobile: one-finger drag neither turns nor walks', Math.abs(yaw1 - yaw0) < 0.01 && Math.abs(m.pos[0] - x0) < 0.05, { yaw0, yaw1, x0, x: m.pos[0] })
+
+  // button bar: visible, on top of the canvas, ≥ 44 px targets
+  const barInfo = await page.evaluate(() => {
+    const b = document.querySelector('.me-bar')
+    const r = b.getBoundingClientRect()
+    const top = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2)
+    return { shown: !b.hidden, onTop: b.contains(top), labels: [...b.querySelectorAll('button')].map((x) => x.getAttribute('aria-label') || x.textContent), minH: Math.min(...[...b.querySelectorAll('button')].map((x) => x.getBoundingClientRect().height)), touchAction: getComputedStyle(b.querySelector('button')).touchAction }
+  })
+  check('mobile: button bar shown on top, 44 px, touch-action none', barInfo.shown && barInfo.onTop && barInfo.minH >= 44 && barInfo.touchAction === 'none', barInfo)
+  const btn = (i) => page.evaluate((i) => { const r = document.querySelectorAll('.me-bar button')[i].getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] }, i)
+
+  // hold ▶ = walk right, release = stop
+  x0 = m.pos[0]
+  const [rx, ry] = await btn(4)
+  await touch('touchStart', [[rx, ry]])
+  await ev('d.step(1.5)')
+  m = await metrics()
+  check('mobile: hold ▶ → walks right', m.pos[0] > x0 + 0.8 && m.state === 'walk', { from: x0, to: m.pos[0], state: m.state })
+  await touch('touchEnd', [])
+  await ev('d.step(0.6)')
+  check('mobile: release ▶ → stops', (await metrics()).state === 'idle', (await metrics()).state)
+  await page.screenshot({ path: path.join(OUT, 'mobile-1-bar-walk.png') })
+
+  // keep holding: he stops at the edge of the picture, never walks out of it
+  await touch('touchStart', [[rx, ry]])
+  await ev('d.step(8)')
+  m = await metrics()
+  await touch('touchEnd', [])
+  check('mobile: walking stops at the frame edge (feet + head in view)', inside(m.feetScreen) && inside(m.headScreen), { feet: m.feetScreen, head: m.headScreen })
+  await page.screenshot({ path: path.join(OUT, 'mobile-2-edge.png') })
+  await ev('me.reset(-0.45, 0.35, 0.3); d.chairHome(); d.step(0.5)')
+
+  // ◀ with the camera turned: still screen-left
+  // Sitt/Res dig + Hoppa
+  const [hb] = [await btn(2)]
+  await touch('touchStart', [hb]); await sleep(30); await touch('touchEnd', [])
+  await ev('d.step(0.1)')
+  check('mobile: Hoppa button → hop', (await metrics()).state === 'jump', (await metrics()).state)
+  await ev('d.step(1.5)')
+  const sb = await btn(1)
+  await touch('touchStart', [sb]); await sleep(30); await touch('touchEnd', [])
+  await ev(`for (let i = 0; i < 600 && me.state !== 'seated'; i++) d.step(1/30); d.step(2)`)
+  const sitLabel = await page.evaluate(() => document.querySelectorAll('.me-bar button')[1].textContent)
+  check('mobile: Sitt → seated, button now says Res dig', (await metrics()).state === 'seated' && sitLabel === 'Res dig', { state: (await metrics()).state, sitLabel })
+  await page.screenshot({ path: path.join(OUT, 'mobile-3-seated.png') })
+  await touch('touchStart', [sb]); await sleep(30); await touch('touchEnd', [])
+  await ev('d.step(0.1)')
+  check('mobile: Res dig → stands up', (await metrics()).state === 'standingUp', (await metrics()).state)
+  await ev('d.step(2)')
+  const yaw1b = await ev('return me.rig.yawT')
 
   // pinch out → zoom in; twist → turn
   const d0 = await ev('return me.rig.distT')
@@ -208,11 +276,14 @@ async function open(query, viewport, touch = false) {
   await touch('touchEnd', [])
   const d1 = await ev('return me.rig.distT')
   const yaw2 = await ev('return me.rig.yawT')
-  check('mobile: pinch out zooms in', d1 < d0 * 0.6, { d0, d1 })
-  check('mobile: two-finger twist turns', Math.abs(yaw2 - yaw1) > 0.2, { yaw1, yaw2 })
+  check('mobile: pinch out zooms in, but only so far', d1 < d0 * 0.8 && d1 >= d0 * 0.55, { d0, d1 })
+  check('mobile: two-finger twist turns', Math.abs(yaw2 - yaw1b) > 0.2, { yaw1b, yaw2 })
   await ev('d.step(1)')
-  await page.screenshot({ path: path.join(OUT, 'mobile-3-pinch.png') })
-  await ev('me.rig.reset(); d.step(1.5)')
+  await page.screenshot({ path: path.join(OUT, 'mobile-4-pinch.png') })
+  const [zx, zy] = await btn(3)
+  await touch('touchStart', [[zx, zy]]); await sleep(30); await touch('touchEnd', [])
+  await ev('d.step(1.5)')
+  check('mobile: ⟲ resets the view', Math.abs((await ev('return me.rig.distT')) - d0) < 0.01, await ev('return me.rig.distT'))
 
   // tap him → hop
   await ev('me.reset(-0.45, 0.35, 0.3); d.step(0.6)')
@@ -221,7 +292,7 @@ async function open(query, viewport, touch = false) {
   await ev('d.step(0.12)')
   check('mobile: tap him → hop', (await metrics()).state === 'jump', (await metrics()).state)
   await ev('d.step(0.18)')
-  await page.screenshot({ path: path.join(OUT, 'mobile-4-hop.png') })
+  await page.screenshot({ path: path.join(OUT, 'mobile-5-hop.png') })
   await ev('d.step(1.5)')
 
   // tap the chair → walks over and sits, typing at the desk
@@ -234,7 +305,7 @@ async function open(query, viewport, touch = false) {
   await ev(`for (let i = 0; i < 600 && me.state !== 'seated'; i++) d.step(1/30); d.step(4)`)
   m = await metrics()
   check('mobile: seated at the desk, typing', m.state === 'seated' && m.typing > 0.9, { state: m.state, typing: m.typing })
-  await page.screenshot({ path: path.join(OUT, 'mobile-5-seated.png') })
+  await page.screenshot({ path: path.join(OUT, 'mobile-6-tap-seated.png') })
 
   // tap the chair again → stands up
   ;[cx, cyy] = await ev('const s = me.chair.seatPoint(new d.three.Vector3()); return d.screenOf(s.x, s.y, s.z)')
@@ -242,6 +313,26 @@ async function open(query, viewport, touch = false) {
   await ev('d.step(0.1)')
   check('mobile: tap chair while seated → stands up', (await metrics()).state === 'standingUp', (await metrics()).state)
   await ev('d.step(2)')
+
+  // long-press on him → emote wheel (with Vinka + Ligg ner)
+  await ev('me.reset(-0.45, 0.35, 0.3); d.step(0.5)')
+  ;[hx, hy] = await ev('const p = me.pos; return d.screenOf(p.x, 0.9, p.z)')
+  await touch('touchStart', [[hx, hy]])
+  await sleep(700)
+  await touch('touchEnd', [])
+  const wheelItems = await page.evaluate(() => { const w = document.querySelector('.me-wheel'); return w.hidden ? null : [...w.querySelectorAll('button')].map((b) => b.getAttribute('aria-label')) })
+  check('mobile: long-press him opens the emote wheel', !!wheelItems && wheelItems.includes('Ligg ner') && wheelItems.includes('Vinka'), wheelItems)
+  await ev('d.step(0.1)')
+  check('mobile: long-press is not also a hop', (await metrics()).state !== 'jump', (await metrics()).state)
+  await page.screenshot({ path: path.join(OUT, 'mobile-7-wheel.png') })
+  const lie = await page.evaluate(() => { const b = [...document.querySelectorAll('.me-wheel button')].find((b) => b.getAttribute('aria-label') === 'Ligg ner'); const r = b.getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2] })
+  await page.mouse.click(lie[0], lie[1])
+  await ev('d.step(3)')
+  m = await metrics()
+  check('mobile: Ligg ner → lying on the floor', m.state === 'lying' && m.hips[1] < 0.2, { state: m.state, hips: m.hips })
+  await page.screenshot({ path: path.join(OUT, 'mobile-8-lying.png') })
+  await ev(`d.press('Space'); d.release('Space'); d.step(1.2)`)
+  check('mobile: Space gets him up again', (await metrics()).state === 'idle', (await metrics()).state)
 
   // vertical swipe scrolls the page (pan-y)
   const sy0 = await page.evaluate(() => scrollY)

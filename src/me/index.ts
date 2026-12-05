@@ -15,6 +15,7 @@ import type { StateName } from './states'
 import { StripTap, TouchControls, Wander, screenOf as screenOfCam } from './touch'
 import { EmoteWheel } from './wheel'
 import { bytesOnlyImages } from './bytes-images'
+import { Bubble, ButtonBar, DragWalk } from './controls'
 import * as TUNING from './tuning'
 
 export type { StateName } from './states'
@@ -34,7 +35,7 @@ export interface MeAssets {
   chair: ArrayBuffer
 }
 
-export type EmoteName = 'dance' | 'coffee' | 'sit' | 'lean' | 'sleep' | 'wave'
+export type EmoteName = 'dance' | 'coffee' | 'sit' | 'lean' | 'sleep' | 'wave' | 'lie'
 
 export interface MountOptions {
   /** Folder with me.glb, desk.glb, chair.glb (default '/models/me/') */
@@ -75,8 +76,10 @@ export interface MeHandle {
   emote(name: EmoteName): boolean
   /** Hop (or spin the chair while seated) */
   hop(): void
-  /** Open/close the emote wheel (T) */
+  /** Open/close the emote wheel (T; long-press on him on touch) */
   toggleWheel(): void
+  /** Speech bubble; while it shows and nobody steers he stands still facing the camera */
+  say(text: string, seconds?: number): void
   destroy(): void
   /** Present when opts.debug */
   debug?: MeDebug
@@ -218,6 +221,14 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   const touch = new TouchControls(canvas, me, rig)
   const stripTap = new StripTap(canvas, me, camera)
   const wander = new Wander()
+  const dragWalk = new DragWalk(canvas, me, rig)
+  const bar = new ButtonBar(container, me, rig, lang)
+  const bubble = new Bubble(container)
+  me.faceCamera = () => {
+    if (mode === 'strip') return 0
+    const c = rig.camera.position
+    return Math.atan2(c.x - me.pos.x, c.z - me.pos.z)
+  }
   // keyboard focus on click (mouse/pen); a touch should not draw a focus ring
   canvas.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'touch' && mode !== 'strip') container.focus({ preventScroll: true })
@@ -230,6 +241,8 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     return screenOfCam(camera(), canvas.getBoundingClientRect(), p.x, p.y + 1.15, p.z)
   }
   const wheel = new EmoteWheel(me, lang, headPoint)
+  touch.onLongPress = () => wheel.toggle()
+  stripTap.onLongPress = () => wheel.toggle()
   keys.onPress((code) => {
     if (code === 'KeyT') return wheel.toggle()
     if (code === 'Escape') return wheel.close()
@@ -271,6 +284,9 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     // fit ≈ 3.7 m across (him at the left, the desk's far end at the right) and ≈ 2.6 m tall
     const dist = THREE.MathUtils.clamp(Math.max(1.85 / Math.tan(hf / 2), 1.25 / Math.tan(vf / 2)), 5, 16)
     rig.setHome({ yaw: 0.12, pitch: 0.26, distance: dist, target: new THREE.Vector3(0.5, 1.12, -0.3) })
+    // pinch never makes the corner tiny or fills the screen with his face
+    touch.minDist = dist * 0.6
+    touch.maxDist = dist * 1.3
   }
 
   // ---- size / visibility
@@ -303,7 +319,11 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
       else container.tabIndex = 0
     }
     grab.enabled = next === 'hero'
+    dragWalk.enabled = next === 'hero'
     touch.enabled = next === 'mobile'
+    bar.el.hidden = next !== 'mobile'
+    container.classList.toggle('me-has-bar', next === 'mobile')
+    me.pad = null
     stripTap.enabled = strip
     wander.enabled = strip && opts.wander !== false && !reduced
     wheel.close()
@@ -365,9 +385,43 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   timer.connect(document)
   let raf = 0
   let paused = false
+  const before = new THREE.Vector3()
+  const ndc = new THREE.Vector3()
+  /** Is a world point inside the visible frame (with a margin)? */
+  const inFrame = (x: number, y: number, z: number, m: number) => {
+    ndc.set(x, y, z).project(camera())
+    return Math.abs(ndc.x) < m && ndc.y < 0.97
+  }
+  /**
+   * Never walk out of the picture: if this frame's step takes his feet or head
+   * past the edge of what the camera shows, undo the step and drop the walk target.
+   */
+  const keepInFrame = () => {
+    if (!me.grounded && me.state !== 'walkToChair' && me.state !== 'jump') return
+    // hero: the keyboard may roam the whole room (the camera follows); only walk targets are held in
+    if (mode === 'hero' && !me.steer && me.state !== 'walkToChair') return
+    const p = me.pos
+    const m = mode === 'strip' ? 0.97 : 0.9
+    if (inFrame(p.x, p.y, p.z, m) && inFrame(p.x, p.y + 1.75, p.z, m)) return
+    // only block steps that make it worse (he may always walk back in)
+    const out = (q: THREE.Vector3) => (ndc.set(q.x, q.y + 0.9, q.z).project(camera()), Math.abs(ndc.x))
+    if (out(p) <= out(before)) return
+    const dx = before.x - p.x
+    const dz = before.z - p.z
+    me.blockStep(p.x - before.x, p.z - before.z)
+    p.x = before.x
+    p.z = before.z
+    me.avatar.root.position.x += dx
+    me.avatar.root.position.z += dz
+    me.avatar.root.updateMatrixWorld(true)
+    me.steer = null
+  }
+
   const frame = (dt: number) => {
     wander.update(me, bounds.minX + 0.4, bounds.maxX - 0.4)
+    before.copy(me.pos)
     me.update(dt)
+    keepInFrame()
     if (!reduced && mode !== 'strip') desk.tick(me.clock)
     rig.update(dt, me.pos)
     // the shadow camera only covers ±5 m: in the long strip it walks along with him
@@ -375,6 +429,13 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     else sun.target.position.set(0, 0, 0)
     sun.position.copy(sun.target.position).add(SUN_OFFSET)
     hints?.update(me)
+    if (!bar.el.hidden) bar.update()
+    if (!bubble.el.hidden) {
+      const r = container.getBoundingClientRect()
+      const p = me.avatar.root.position
+      const [x, y] = screenOfCam(camera(), canvas.getBoundingClientRect(), p.x, p.y + 1.9, p.z)
+      bubble.update(me.clock, x - r.left, y - r.top)
+    }
     scrollStep(dt)
   }
   const render = () => renderer.render(scene, camera())
@@ -407,6 +468,11 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     emote: (name) => me.emote(name),
     hop: () => me.hop(),
     toggleWheel: () => wheel.toggle(),
+    say(text, seconds = Math.min(6, 1.6 + text.length * 0.06)) {
+      bubble.show(text, me.clock, seconds)
+      me.talkUntil = me.clock + seconds
+      me.steer = null
+    },
     destroy() {
       cancelAnimationFrame(raf)
       timer.dispose()
@@ -416,6 +482,9 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
       rig.dispose()
       grab.dispose()
       touch.dispose()
+      dragWalk.dispose()
+      bar.dispose()
+      bubble.dispose()
       stripTap.dispose()
       wheel.dispose()
       hints?.dispose()

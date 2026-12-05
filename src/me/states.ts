@@ -13,10 +13,10 @@ export type StateName =
   | 'jump' | 'hanging'
   | 'walkToChair' | 'sittingDown' | 'seated' | 'ridingChair' | 'leaningBack' | 'sleeping' | 'standingUp'
   | 'held' | 'thrown'
-  | 'dance' | 'wave' | 'drinking' | 'sipping'
+  | 'dance' | 'wave' | 'drinking' | 'sipping' | 'lying'
 
 const LOCO: StateName[] = ['idle', 'walk', 'run', 'duck', 'sneak']
-const GROUND_TO: StateName[] = [...LOCO, 'jump', 'walkToChair', 'sittingDown', 'held', 'dance', 'wave', 'drinking']
+const GROUND_TO: StateName[] = [...LOCO, 'jump', 'walkToChair', 'sittingDown', 'held', 'dance', 'wave', 'drinking', 'lying']
 
 export const ALLOWED: Record<StateName, StateName[]> = {
   idle: GROUND_TO,
@@ -39,6 +39,7 @@ export const ALLOWED: Record<StateName, StateName[]> = {
   dance: GROUND_TO.filter((s) => s !== 'dance'),
   wave: GROUND_TO.filter((s) => s !== 'wave'),
   drinking: GROUND_TO.filter((s) => s !== 'drinking'),
+  lying: ['idle', 'held', 'jump'],
 }
 
 /** Parameters a transition may hand to the next state's enter() */
@@ -93,7 +94,8 @@ function groundKeys(m: Me, code: string): StateName | void {
 
 function loco(self: StateName, clip: 'idle' | 'walk' | 'run' | 'duck' | 'sneak'): StateDef {
   return {
-    enter: (m) => m.avatar.play(clip, { fade: 0.25 }),
+    // getting up from the floor has no clip: a long cross-fade reads as standing up
+    enter: (m, from) => m.avatar.play(clip, { fade: from === 'lying' ? 0.8 : 0.25 }),
     update: locoUpdate(self),
     key: groundKeys,
   }
@@ -316,6 +318,22 @@ export const STATES: Record<StateName, StateDef> = {
       if (m.avatar.progress('drinkStand') > 0.95) return 'idle'
     },
     key: groundKeys,
+  },
+
+  /**
+   * Lying on his back on the floor. Stand-in pose: the second half of falling_down
+   * (sinks backwards, ends propped up on the floor). A real clip would be Meshy's
+   * "Sleep Normally" (library action 267).
+   * Any steering or Space gets him up.
+   */
+  lying: {
+    enter: (m) => m.avatar.play('fall', { loop: false, fade: 0.45, at: 0.5, timeScale: 0.75 }),
+    update(m) {
+      m.vel.set(0, 0, 0)
+      const { x, y } = m.axis()
+      if (x || y) return 'idle'
+    },
+    key: (_m, code) => (code === 'Space' || code === 'KeyE' ? 'idle' : undefined),
   },
 
   sipping: {

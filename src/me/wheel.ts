@@ -1,11 +1,13 @@
 import type { Me } from './me'
 import type { Lang } from './hints'
 
-type Emote = 'dance' | 'coffee' | 'sit' | 'lean' | 'sleep'
+type Emote = 'dance' | 'coffee' | 'wave' | 'lie' | 'sit' | 'lean' | 'sleep'
 
 const ITEMS: [Emote, string, string, string][] = [
   ['dance', '💃', 'Dansa', 'Dance'],
   ['coffee', '☕', 'Kaffe', 'Coffee'],
+  ['wave', '👋', 'Vinka', 'Wave'],
+  ['lie', '🛌', 'Ligg ner', 'Lie down'],
   ['sit', '🪑', 'Sätt dig', 'Sit down'],
   ['lean', '😌', 'Luta dig bakåt', 'Lean back'],
   ['sleep', '😴', 'Sov', 'Sleep'],
@@ -37,16 +39,18 @@ export class EmoteWheel {
 
   /** Chair emotes are hidden where there is no chair (strip) */
   private visibleItems() {
-    return this.me.chairOn ? this.items : this.items.filter(([k]) => k === 'dance' || k === 'coffee')
+    const chair = new Set<Emote>(['sit', 'lean', 'sleep'])
+    return this.me.chairOn ? this.items : this.items.filter(([k]) => !chair.has(k))
   }
 
   toggle() {
     if (this.open) return this.close()
     const items = this.visibleItems()
     const n = items.length
-    const r = n <= 2 ? 72 : 92
-    // few items: an arc above his head (the strip sits at the bottom of the window)
-    const angle = (i: number) => (n <= 2 ? -Math.PI / 2 + (i - (n - 1) / 2) * 1.2 : -Math.PI / 2 + (i * Math.PI * 2) / n)
+    const arc = !this.me.chairOn
+    const r = arc ? 96 : 100
+    // strip (sits at the bottom of the window): an arc above his head; otherwise a ring
+    const angle = (i: number) => (arc ? -Math.PI / 2 + (i - (n - 1) / 2) * 0.72 : -Math.PI / 2 + (i * Math.PI * 2) / n)
     this.el.innerHTML =
       items
         .map(([, icon, sv, en], i) => {
@@ -59,7 +63,7 @@ export class EmoteWheel {
     // keep the whole ring inside the window
     const m = r + 36
     x = Math.min(Math.max(x, m), innerWidth - m)
-    y = Math.min(Math.max(y, m), innerHeight - (n <= 2 ? 40 : m))
+    y = Math.min(Math.max(y, m), innerHeight - (arc ? 40 : m))
     this.el.style.left = `${Math.round(x)}px`
     this.el.style.top = `${Math.round(y)}px`
     this.el.hidden = false

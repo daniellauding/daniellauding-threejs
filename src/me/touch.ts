@@ -6,10 +6,6 @@ const _ray = new THREE.Ray()
 const _s0 = new THREE.Vector3()
 const _s1 = new THREE.Vector3()
 const _v = new THREE.Vector3()
-const _fwd = new THREE.Vector3()
-const _right = new THREE.Vector3()
-/** px/ms: faster than this is a swipe (walk there), slower a drag (turn the camera) */
-const SWIPE_SPEED = 0.45
 
 /** Ray through a client point for any camera (perspective or orthographic) */
 export function rayAt(camera: THREE.Camera, rect: DOMRect, x: number, y: number) {
@@ -35,17 +31,20 @@ export function screenOf(camera: THREE.Camera, rect: DOMRect, x: number, y: numb
 }
 
 /**
- * Mobile gestures on the canvas (touch-action: pan-y keeps vertical page scroll):
- *   quick horizontal swipe        → walk that way (camera-relative), further for a longer swipe
- *   slow one-finger drag sideways → turn the camera
- *   two fingers                   → pinch zoom + twist to turn
- *   tap the chair                 → sit down / stand up
- *   tap him                       → hop
+ * Mobile gestures on the canvas. One finger belongs to the page (touch-action:
+ * pan-y scrolls it); walking, sitting and hopping live on the button bar.
+ *   two fingers      → pinch zoom (clamped) + twist to turn the camera
+ *   tap him          → hop          long-press him → emote wheel
+ *   tap the chair    → sit down / stand up
  */
 export class TouchControls {
   enabled = false
+  /** Pinch zoom range (camera distance, metres) */
+  minDist = 4
+  maxDist = 14
+  onLongPress: () => void = () => {}
   private pts = new Map<number, [number, number]>()
-  private one: { x: number; y: number; t: number; yaw: number; orbit: boolean; id: number } | null = null
+  private one: { x: number; y: number; t: number; id: number; timer: number; fired: boolean } | null = null
   private pinch: { d: number; ang: number; dist: number; yaw: number } | null = null
 
   private el: HTMLElement
@@ -60,14 +59,24 @@ export class TouchControls {
     window.addEventListener('pointermove', this.onMove)
     window.addEventListener('pointerup', this.onUp)
     window.addEventListener('pointercancel', this.onCancel)
+    el.addEventListener('contextmenu', this.onContext)
   }
 
   private onDown = (e: PointerEvent) => {
     if (!this.enabled || e.pointerType === 'mouse') return
     this.pts.set(e.pointerId, [e.clientX, e.clientY])
     if (this.pts.size === 1) {
-      this.one = { x: e.clientX, y: e.clientY, t: performance.now(), yaw: this.rig.yawT, orbit: false, id: e.pointerId }
+      const onMe = hitsBody(this.me, this.rig.camera, this.el.getBoundingClientRect(), e.clientX, e.clientY)
+      const o = { x: e.clientX, y: e.clientY, t: performance.now(), id: e.pointerId, timer: 0, fired: false }
+      if (onMe) {
+        o.timer = window.setTimeout(() => {
+          o.fired = true
+          this.onLongPress()
+        }, 520)
+      }
+      this.one = o
     } else if (this.pts.size === 2) {
+      this.cancelOne()
       const [a, b] = [...this.pts.values()]
       this.pinch = {
         d: Math.hypot(a[0] - b[0], a[1] - b[1]),
@@ -75,8 +84,12 @@ export class TouchControls {
         dist: this.rig.distT,
         yaw: this.rig.yawT,
       }
-      this.one = null
     }
+  }
+
+  private cancelOne() {
+    if (this.one) window.clearTimeout(this.one.timer)
+    this.one = null
   }
 
   private onMove = (e: PointerEvent) => {
@@ -86,25 +99,13 @@ export class TouchControls {
       const [a, b] = [...this.pts.values()]
       const d = Math.hypot(a[0] - b[0], a[1] - b[1])
       const ang = Math.atan2(b[1] - a[1], b[0] - a[0])
-      this.rig.distT = THREE.MathUtils.clamp((this.pinch.dist * this.pinch.d) / Math.max(20, d), 3, 18)
+      this.rig.distT = THREE.MathUtils.clamp((this.pinch.dist * this.pinch.d) / Math.max(20, d), this.minDist, this.maxDist)
       this.rig.yawT = this.pinch.yaw - (ang - this.pinch.ang)
       this.me.lastInput = this.me.clock
       return
     }
     const o = this.one
-    if (!o || o.id !== e.pointerId) return
-    const dx = e.clientX - o.x
-    const dy = e.clientY - o.y
-    // slow and sideways = turning the camera; a fast flick is decided on release
-    const el = performance.now() - o.t
-    if (!o.orbit && Math.abs(dx) > 14 && Math.abs(dx) > Math.abs(dy) && el > 200 && Math.abs(dx) / el < SWIPE_SPEED) {
-      o.orbit = true
-      o.x = e.clientX // start turning from here, no jump
-    }
-    if (o.orbit) {
-      this.rig.yawT = o.yaw - dx * 0.01
-      this.me.lastInput = this.me.clock
-    }
+    if (o && o.id === e.pointerId && Math.hypot(e.clientX - o.x, e.clientY - o.y) > 10) this.cancelOne()
   }
 
   private onUp = (e: PointerEvent) => {
@@ -113,35 +114,21 @@ export class TouchControls {
     if (this.pts.size < 2) this.pinch = null
     const o = this.one
     if (!this.enabled || !o || o.id !== e.pointerId) return
-    this.one = null
-    if (o.orbit) return
-    const dx = e.clientX - o.x
-    const dy = e.clientY - o.y
-    const dt = performance.now() - o.t
-    if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy) * 1.3 && Math.abs(dx) / dt > SWIPE_SPEED * 0.8) return this.swipe(dx)
-    if (Math.hypot(dx, dy) < 12 && dt < 400) this.tap(e.clientX, e.clientY)
+    this.cancelOne()
+    if (o.fired) return
+    if (Math.hypot(e.clientX - o.x, e.clientY - o.y) < 12 && performance.now() - o.t < 400) this.tap(e.clientX, e.clientY)
   }
 
   /** The browser took the gesture (vertical scroll) */
   private onCancel = (e: PointerEvent) => {
     this.pts.delete(e.pointerId)
     if (this.pts.size < 2) this.pinch = null
-    if (this.one?.id === e.pointerId) this.one = null
+    if (this.one?.id === e.pointerId) this.cancelOne()
   }
 
-  swipe(dx: number) {
-    const me = this.me
-    me.lastInput = me.clock
-    if (me.seatedNow) {
-      if (me.state !== 'sittingDown' && me.state !== 'standingUp') me.go('standingUp')
-      return
-    }
-    if (!me.grounded) return
-    this.rig.floorBasis(_fwd, _right)
-    const far = Math.abs(dx) > 140
-    const dist = far ? 2.4 : 1.2
-    me.steer = new THREE.Vector3().copy(me.pos).addScaledVector(_right, Math.sign(dx) * dist)
-    me.steerRun = far
+  /** Long-press on a phone would otherwise open the browser's own menu */
+  private onContext = (e: Event) => {
+    if (this.enabled) e.preventDefault()
   }
 
   tap(x: number, y: number) {
@@ -163,10 +150,12 @@ export class TouchControls {
   }
 
   dispose() {
+    this.cancelOne()
     this.el.removeEventListener('pointerdown', this.onDown)
     window.removeEventListener('pointermove', this.onMove)
     window.removeEventListener('pointerup', this.onUp)
     window.removeEventListener('pointercancel', this.onCancel)
+    this.el.removeEventListener('contextmenu', this.onContext)
   }
 }
 
@@ -185,16 +174,40 @@ export class StripTap {
     this.me = me
     this.camera = camera
     window.addEventListener('pointerdown', this.onDown)
+    window.addEventListener('pointerup', this.onUp)
+    window.addEventListener('pointercancel', this.onUp)
   }
+
+  onLongPress: () => void = () => {}
+  private press: { id: number; x: number; y: number; timer: number; fired: boolean } | null = null
 
   private onDown = (e: PointerEvent) => {
     if (!this.enabled || (e.pointerType === 'mouse' && e.button !== 0)) return
     const rect = this.el.getBoundingClientRect()
-    if (hitsBody(this.me, this.camera(), rect, e.clientX, e.clientY, 0.42)) this.me.hop()
+    if (!hitsBody(this.me, this.camera(), rect, e.clientX, e.clientY, 0.42)) return
+    // hop on release; holding (touch) opens the emote wheel instead
+    const p = { id: e.pointerId, x: e.clientX, y: e.clientY, timer: 0, fired: false }
+    if (e.pointerType !== 'mouse') {
+      p.timer = window.setTimeout(() => {
+        p.fired = true
+        this.onLongPress()
+      }, 520)
+    }
+    this.press = p
+  }
+
+  private onUp = (e: PointerEvent) => {
+    const p = this.press
+    if (!p || p.id !== e.pointerId) return
+    window.clearTimeout(p.timer)
+    this.press = null
+    if (!p.fired && e.type === 'pointerup' && Math.hypot(e.clientX - p.x, e.clientY - p.y) < 14) this.me.hop()
   }
 
   dispose() {
     window.removeEventListener('pointerdown', this.onDown)
+    window.removeEventListener('pointerup', this.onUp)
+    window.removeEventListener('pointercancel', this.onUp)
   }
 }
 
@@ -214,6 +227,10 @@ export class Wander {
       return
     }
     if (me.state !== 'idle' || me.steer) return
+    if (me.clock < me.talkUntil) {
+      this.next = Math.max(this.next, me.clock + 1.5)
+      return
+    }
     if (this.next < 0) {
       // just arrived / finished: pause a moment
       this.next = me.clock + 1.2 + Math.random() * 2.8

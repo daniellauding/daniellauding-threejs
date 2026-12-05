@@ -76,6 +76,7 @@ export class Me {
   readonly typing = new Typing()
   private waveW = 0
   private reclineW = 0
+  private lapW = 0
   private tallW = 0
   private lookW = 0
   /** "Look here" emote: stands tall facing the camera until this clock time */
@@ -165,7 +166,8 @@ export class Me {
   activity(): Activity {
     switch (this.state) {
       case 'sleeping': return 'sleeping'
-      case 'lying': return 'resting'
+      case 'lying': case 'sideLying': return 'resting'
+      case 'handstand': return 'playing'
       case 'drinking': case 'sipping': return 'coffee'
       case 'dance': return 'dancing'
       case 'leaningBack': return 'thinking'
@@ -191,17 +193,17 @@ export class Me {
   hop() {
     this.lastInput = this.clock
     if (this.seatedNow) {
-      if (this.state !== 'sittingDown' && this.state !== 'standingUp') this.chair.spin += CHAIR.spinImpulse
+      if (this.state !== 'sittingDown' && this.state !== 'standingUp') this.chair.hop()
       return
     }
     // lying: the hop button (or a tap on him) gets him up first
-    if (this.state === 'lying') return void this.go('idle')
+    if (this.state === 'lying' || this.state === 'sideLying') return void this.go('idle')
     if (!this.grounded) return
     this.go('jump', { impulse: this.jumpV })
   }
 
   /** Emote wheel / shortcuts. Returns false when it can't happen here. */
-  emote(name: 'dance' | 'coffee' | 'sit' | 'lean' | 'sleep' | 'wave' | 'lie' | 'look'): boolean {
+  emote(name: 'dance' | 'coffee' | 'sit' | 'lean' | 'sleep' | 'wave' | 'lie' | 'look' | 'sideLie' | 'handstand'): boolean {
     this.lastInput = this.clock
     const seated = this.seatedNow
     switch (name) {
@@ -216,8 +218,14 @@ export class Me {
         this.steer = null
         return this.state === 'idle' || this.go('idle')
       case 'lie':
+      case 'sideLie': {
         if (seated) return false
-        return this.state === 'lying' ? this.go('idle') : this.grounded && this.go('lying')
+        const want = name === 'lie' ? 'lying' : 'sideLying'
+        if (this.state === want) return this.go('idle')
+        return (this.grounded || this.state === 'lying' || this.state === 'sideLying') && this.go(want)
+      }
+      case 'handstand':
+        return !seated && this.grounded && this.go('handstand')
       case 'coffee':
         if (seated) return ['seated', 'ridingChair', 'leaningBack'].includes(this.state) && this.go('sipping')
         return this.grounded && this.go('drinking')
@@ -298,7 +306,7 @@ export class Me {
     // Root transform from the controller
     const root = this.avatar.root
     root.position.copy(this.pos)
-    if (STATES[this.state].seated) root.position.y += this.chair.wobbleY
+    if (STATES[this.state].seated) root.position.y += this.chair.wobbleY + this.chair.lift
     root.rotation.y = this.yaw
 
     this.avatar.update(dt)
@@ -665,8 +673,8 @@ export class Me {
     const av = this.avatar
     const root = av.root
 
-    // 6. arms never above the shoulders (except hanging from the shelf)
-    if (this.state !== 'hanging') {
+    // 6. arms never above the shoulders (not while hanging, on his hands or lying down)
+    if (!['hanging', 'handstand', 'lying', 'sideLying'].includes(this.state)) {
       root.updateMatrixWorld(true)
       limitArms(av)
     }
@@ -710,7 +718,7 @@ export class Me {
       root.updateMatrixWorld(true)
       // 7. down onto the seat (each clip has its own hip height), knees take up the difference
       av.boneWorld('Hips', _h)
-      const drop = _h.y - (this.chair.seatY + this.chair.wobbleY + SEAT.hipAbove)
+      const drop = _h.y - (this.chair.seatY + this.chair.wobbleY + this.chair.lift + SEAT.hipAbove)
       if (drop > 0) sinkIntoSeat(av, drop * seatW)
     }
 
@@ -726,6 +734,13 @@ export class Me {
     if (this.reclineW > 0.002 && seatW > 0.001) {
       root.updateMatrixWorld(true)
       recline(av, this.reclineW)
+    }
+    // seated away from the keyboard: hands rest on the thighs (no spine change)
+    const lap = (this.state === 'seated' || this.state === 'ridingChair') && this.typing.w < 0.5 && this.t > 0.3
+    this.lapW += ((lap ? 1 : 0) - this.lapW) * (1 - Math.exp(-dt * 4))
+    if (this.lapW > 0.002 && seatW > 0.001 && this.reclineW < 0.05) {
+      root.updateMatrixWorld(true)
+      recline(av, this.lapW * (1 - this.typing.w), 0)
     }
 
     // lying: the clip ends propped ~20 cm up; settle the body onto the floor

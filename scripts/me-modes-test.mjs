@@ -99,7 +99,7 @@ async function open(query, viewport, touch = false) {
   // emote wheel: only dance + coffee without a chair
   await page.keyboard.press('KeyT')
   const items = await page.evaluate(() => [...document.querySelectorAll('.me-wheel button')].map((b) => b.getAttribute('aria-label')))
-  check('strip: emote wheel without chair emotes', items.join() === 'Dansa,Kaffe,Vinka,Titta hit,Ligg ner', items)
+  check('strip: emote wheel without chair emotes', items.join() === 'Dansa,Kaffe,Vinka,Titta hit,Ligg ner,Ligg på sidan,Handstående', items)
   await page.screenshot({ path: path.join(OUT, 'strip-2-wheel.png'), clip: { x: 0, y: bar[0] - 220, width: 1280, height: bar[1] - bar[0] + 220 } })
   await page.keyboard.press('Digit2')
   await ev('d.step(1.2)')
@@ -235,6 +235,67 @@ async function open(query, viewport, touch = false) {
   await ev(`h.say('Testing with a user…')`)
   check('asleep: say() only shows Zzz…', (await page.evaluate(() => document.querySelector('.me-bubble').textContent)) === 'Zzz…')
   check('screen: saver (clock) while asleep', (await ev('return me.desk.screen.scene')) === 'saver')
+  await ctx.close()
+}
+
+// ---------------------------------------------------------------- hero on a portfolio-like page: text, room, computer
+{
+  const { page, ctx, ev, metrics } = await open('page=1', { width: 1440, height: 900 })
+  await ev('d.step(1)')
+  const letters = await page.evaluate(() => document.querySelectorAll('.hero-text h1 span span').length)
+  check('page: headline split into letter spans, accessible name kept', letters >= 12 && (await page.evaluate(() => document.querySelector('.hero-text h1').getAttribute('aria-label'))) === 'Daniel Lauding', letters)
+  // walk into the text: letters near him move, the line does not re-wrap
+  const h1Before = await page.evaluate(() => document.querySelector('.hero-text h1').getBoundingClientRect().height)
+  await ev(`me.reset(-1.6, 0.6, -1.57); d.step(0.3); d.press('ArrowLeft'); d.step(1.0); d.release('ArrowLeft'); d.step(0.1)`)
+  const moved = await page.evaluate(() => [...document.querySelectorAll('.hero-text span span')].filter((s) => s.style.transform).length)
+  check('page: walking into the text pushes letters aside', moved > 2, moved)
+  await ev(`d.press('Space'); d.step(0.05); d.release('Space'); d.step(0.2)`)
+  const loose = await page.evaluate(() => [...document.querySelectorAll('.hero-text span span')].filter((s) => /rotate\((?!0\.0|-0\.0)/.test(s.style.transform)).length)
+  check('page: a hop by the headline knocks letters loose', loose > 4, loose)
+  await ev('d.step(1.2); me.reset(-0.9, 0.3, 0.25); d.step(4)')
+  const settled = await page.evaluate(() => [...document.querySelectorAll('.hero-text span span')].filter((s) => s.style.transform).length)
+  const h1After = await page.evaluate(() => document.querySelector('.hero-text h1').getBoundingClientRect().height)
+  check('page: letters settle back, layout unchanged', settled === 0 && Math.abs(h1After - h1Before) < 1, { settled, h1Before, h1After })
+  // past the edge: the camera follows and the page text slides along
+  await ev(`me.reset(-0.9, 0.3, -1.57); d.view(0, 0.17, 7.6, [0.2, 0.85, -0.3]); d.press('ArrowLeft'); d.press('ShiftLeft'); d.step(2.5); d.release('ArrowLeft'); d.release('ShiftLeft'); d.step(1.5)`)
+  const pan = await page.evaluate(() => document.querySelector('.hero-text').style.transform)
+  check('page: far left → the page text slides with the scene', /translateX\(\d/.test(pan), pan)
+  await ev(`me.reset(-0.9, 0.3, 0.25); d.step(4)`)
+  check('page: back home → text back in place', (await page.evaluate(() => document.querySelector('.hero-text').style.transform)) === '')
+
+  // V window, view toggle remembered, Z close-up hides him, O computer callback
+  await page.keyboard.press('KeyV')
+  await ev('d.step(1.5)')
+  check('V opens the window', await ev('return me.desk.window.isOpen'))
+  await ev('h.setView(false)')
+  check('view off is remembered', (await page.evaluate(() => localStorage.getItem('me-view'))) === 'off' && !(await ev('return me.desk.window.view.visible')))
+  await ev('h.setView(true)')
+  await ev(`d.place(0.2, 0.4, 0); h.zoomScreen(true); d.step(1.5)`)
+  check('Z: camera at the monitor, he is hidden from the close-up', (await ev('return [me.rig.focusAmount > 0.95, me.avatar.root.visible]')).join() === 'true,false')
+  await ev('h.zoomScreen(false); d.step(1.5)')
+  check('Z again: back, he is visible', await ev('return me.rig.focusAmount < 0.05 && me.avatar.root.visible'))
+  await page.keyboard.press('KeyO')
+  check('O near the desk → onComputer()', (await page.evaluate(() => document.body.dataset.computer)) === '1')
+
+  // E near the desk with the chair kicked away: it rolls back to the desk, he sits facing the screen
+  await ev(`d.placeChair(1.6, 1.3, 0.5); d.place(0.3, 0.5, 0); d.step(0.2); d.press('KeyE'); d.release('KeyE'); for (let i = 0; i < 600 && me.state !== 'seated'; i++) d.step(1/30); for (let i = 0; i < 4; i++) { me.lastInput = me.clock; me.idleSince = me.clock; d.step(1) }`)
+  let m = await metrics()
+  check('E near the desk: chair back at the desk, seated, typing upright', m.chair.home && m.state === 'seated' && m.typing > 0.9 && m.clip === 'work', { home: m.chair.home, state: m.state, typing: m.typing, clip: m.clip })
+  // Space seated: chair + him hop together
+  await ev(`d.press('Space'); d.release('Space'); d.step(0.2)`)
+  const hop = await ev('return [me.chair.lift, me.avatar.root.position.y]')
+  check('Space seated: chair and rider hop together', hop[0] > 0.2 && hop[1] > 0.2, hop)
+  await ev('d.step(1.5)')
+  check('…and land seated', (await metrics()).state === 'seated')
+
+  // new emotes
+  await ev(`d.press('KeyE'); d.release('KeyE'); for (let i = 0; i < 300 && me.state !== 'idle'; i++) d.step(1/30); me.reset(-0.6, 0.6, 0.4)`)
+  for (const [emote, state] of [['lie', 'lying'], ['sideLie', 'sideLying'], ['handstand', 'handstand']]) {
+    await ev(`me.reset(-0.6, 0.6, 0.4); d.step(0.3); h.emote('${emote}'); d.step(1)`)
+    check(`emote ${emote} → ${state}`, (await metrics()).state === state, (await metrics()).state)
+  }
+  await ev('d.step(4)')
+  check('handstand ends standing', (await metrics()).state === 'idle', (await metrics()).state)
   await ctx.close()
 }
 

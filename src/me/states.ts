@@ -13,10 +13,10 @@ export type StateName =
   | 'jump' | 'hanging'
   | 'walkToChair' | 'sittingDown' | 'seated' | 'ridingChair' | 'leaningBack' | 'sleeping' | 'standingUp'
   | 'held' | 'thrown'
-  | 'dance' | 'wave' | 'drinking' | 'sipping' | 'lying'
+  | 'dance' | 'wave' | 'drinking' | 'sipping' | 'lying' | 'sideLying' | 'handstand'
 
 const LOCO: StateName[] = ['idle', 'walk', 'run', 'duck', 'sneak']
-const GROUND_TO: StateName[] = [...LOCO, 'jump', 'walkToChair', 'sittingDown', 'held', 'dance', 'wave', 'drinking', 'lying']
+const GROUND_TO: StateName[] = [...LOCO, 'jump', 'walkToChair', 'sittingDown', 'held', 'dance', 'wave', 'drinking', 'lying', 'sideLying', 'handstand']
 
 export const ALLOWED: Record<StateName, StateName[]> = {
   idle: GROUND_TO,
@@ -39,7 +39,9 @@ export const ALLOWED: Record<StateName, StateName[]> = {
   dance: GROUND_TO.filter((s) => s !== 'dance'),
   wave: GROUND_TO.filter((s) => s !== 'wave'),
   drinking: GROUND_TO.filter((s) => s !== 'drinking'),
-  lying: ['idle', 'held', 'jump'],
+  lying: ['idle', 'held', 'jump', 'sideLying'],
+  sideLying: ['idle', 'held', 'jump', 'lying'],
+  handstand: ['idle', 'held'],
 }
 
 /** Parameters a transition may hand to the next state's enter() */
@@ -86,7 +88,9 @@ function groundKeys(m: Me, code: string): StateName | void {
   }
   if (code === 'KeyE' && m.chairOn) {
     m.afterSit = null
-    return m.chairDistance() < CHAIR.sitReach ? 'sittingDown' : 'walkToChair'
+    // near the desk: the chair rolls to its place at the desk, facing the screen
+    if (m.desk?.near(m.pos, 1.3) && !m.atDesk()) m.chair.homing = true
+    return m.chairDistance() < CHAIR.sitReach && !m.chair.homing ? 'sittingDown' : 'walkToChair'
   }
   if (code === 'KeyH') return 'wave'
   if (code === 'KeyB') return 'dance'
@@ -192,15 +196,14 @@ export const STATES: Record<StateName, StateDef> = {
     seated: true,
     enter(m) {
       m.idleSince = m.clock
-      // at the desk: the upright 'work' clip, hands driven by the typing layer
-      // ('sit' idles hunched over the knees for most of its cycle)
-      m.avatar.play(m.atDesk() ? 'work' : 'sit', { fade: 0.35 })
+      // the upright 'work' clip everywhere: at the desk the typing layer drives the
+      // hands, elsewhere they rest on the lap ('sit' idles hunched over the knees
+      // for most of its cycle)
+      if (m.avatar.current !== 'work') m.avatar.play('work', { fade: 0.35 })
     },
     update(m, dt) {
       if (m.t > 0.6) m.scootIn(dt)
       m.followChair('sit')
-      const want = m.atDesk() ? 'work' : 'sit'
-      if (m.avatar.current !== want) m.avatar.play(want, { fade: 0.4 })
       if (m.afterSit && m.t > 0.4) {
         const next = m.afterSit
         m.afterSit = null
@@ -212,7 +215,7 @@ export const STATES: Record<StateName, StateDef> = {
     },
     key(m, code) {
       m.idleSince = m.clock
-      if (code === 'Space') m.chair.spin += CHAIR.spinImpulse
+      if (code === 'Space') m.chair.hop()
       if (code === 'KeyE') return 'standingUp'
       if (code === 'KeyF') return 'leaningBack'
     },
@@ -220,7 +223,9 @@ export const STATES: Record<StateName, StateDef> = {
 
   ridingChair: {
     seated: true,
-    enter: (m) => m.avatar.play('sit', { fade: 0.3 }),
+    enter: (m) => {
+      if (m.avatar.current !== 'work') m.avatar.play('work', { fade: 0.3 })
+    },
     update(m, dt) {
       m.idleSince = m.clock
       const moving = m.driveChair(dt)
@@ -229,7 +234,7 @@ export const STATES: Record<StateName, StateDef> = {
     },
     exit: (m) => m.stopDriving(),
     key(m, code) {
-      if (code === 'Space') m.chair.spin += CHAIR.spinImpulse
+      if (code === 'Space') m.chair.hop()
       if (code === 'KeyE') return 'standingUp'
       if (code === 'KeyF') return 'leaningBack'
     },
@@ -245,7 +250,7 @@ export const STATES: Record<StateName, StateDef> = {
       if (x || y) return 'ridingChair'
     },
     key(m, code) {
-      if (code === 'Space') m.chair.spin += CHAIR.spinImpulse
+      if (code === 'Space') m.chair.hop()
       if (code === 'KeyF') return 'seated'
       if (code === 'KeyE') return 'standingUp'
     },
@@ -320,20 +325,35 @@ export const STATES: Record<StateName, StateDef> = {
     key: groundKeys,
   },
 
-  /**
-   * Lying on his back on the floor. Stand-in pose: the second half of falling_down
-   * (sinks backwards, ends propped up on the floor). A real clip would be Meshy's
-   * "Sleep Normally" (library action 267).
-   * Any steering or Space gets him up.
-   */
+  /** Lying on his back on the floor (Sleep_Normally). Steering, Space, E or a tap gets him up. */
   lying: {
-    enter: (m) => m.avatar.play('fall', { loop: false, fade: 0.45, at: 0.5, timeScale: 0.75 }),
+    enter: (m) => m.avatar.play('lieDown', { fade: 0.9 }),
     update(m) {
       m.vel.set(0, 0, 0)
       const { x, y } = m.axis()
       if (x || y) return 'idle'
     },
     key: (_m, code) => (code === 'Space' || code === 'KeyE' ? 'idle' : undefined),
+  },
+
+  /** Lies down on his side (Stand_To_Side_Lying, held on its last frame) */
+  sideLying: {
+    enter: (m) => m.avatar.play('sideLie', { loop: false, fade: 0.35 }),
+    update(m) {
+      m.vel.set(0, 0, 0)
+      const { x, y } = m.axis()
+      if ((x || y) && m.t > 0.8) return 'idle'
+    },
+    key: (m, code) => ((code === 'Space' || code === 'KeyE') && m.t > 0.5 ? 'idle' : undefined),
+  },
+
+  /** Handstand_Flip once, in place, then back to idle */
+  handstand: {
+    enter: (m) => m.avatar.play('handstand', { loop: false, fade: 0.25 }),
+    update(m) {
+      m.vel.set(0, 0, 0)
+      if (m.avatar.progress('handstand') > 0.96) return 'idle'
+    },
   },
 
   sipping: {
@@ -346,7 +366,7 @@ export const STATES: Record<StateName, StateDef> = {
       if (m.avatar.progress('drinkSit') > 0.95) return 'seated'
     },
     key(m, code) {
-      if (code === 'Space') m.chair.spin += CHAIR.spinImpulse
+      if (code === 'Space') m.chair.hop()
       if (code === 'KeyE') return 'standingUp'
     },
   },

@@ -9,7 +9,7 @@
 export type KeyMode = 'focus' | 'global'
 
 const MOVE = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
-const OWNED = new Set([...MOVE, 'Space', 'KeyE', 'KeyF', 'KeyC', 'KeyQ', 'KeyR', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'KeyG', 'KeyH', 'KeyB', 'KeyK', 'KeyT', 'Equal', 'Minus'])
+const OWNED = new Set([...MOVE, 'Space', 'KeyE', 'KeyF', 'KeyC', 'KeyQ', 'KeyR', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'KeyG', 'KeyH', 'KeyB', 'KeyK', 'KeyT', 'KeyV', 'KeyZ', 'KeyO', 'Equal', 'Minus'])
 /** Strip: only sideways + hop + emotes; up/down stay with the page (scrolling) */
 export const STRIP_KEYS = new Set(['KeyA', 'KeyD', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyK', 'KeyT', 'KeyB', 'KeyH'])
 

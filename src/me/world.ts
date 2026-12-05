@@ -1,20 +1,22 @@
 import * as THREE from 'three'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
+import { WindowWall } from './room'
 
 /**
- * Desk corner: desk model + half-wall + shelf + rug, all inside one group so the
+ * Desk corner: desk model + wall with a window + shelf + rug, all inside one group so the
  * whole corner can be placed/rotated. Collision uses a height field in the
  * group's local frame (rasterised once from the desk mesh + analytic wall box),
  * so "can I stand here / am I blocked" is one lookup.
  */
 
 export const DESK_WIDTH = 1.6
-export const WALL = { height: 1.15, thickness: 0.06, width: 3.0 }
-/** Shelf hangs on a taller panel at the wall's left end, beside the desk (so hanging clears it) */
+export const WALL = { height: 2.5, thickness: 0.06, width: 3.0 }
+/** Shelf on the wall left of the window, beside the desk (so hanging clears it) */
 export const SHELF = { y: 2.05, length: 0.6, depth: 0.3, thickness: 0.035, x: -1.2 }
-const PANEL = { height: 2.3, x0: -1.5, x1: -0.9 }
 
 const CELL = 0.04
+/** Monitor panel centre in group-local metres (measured from desk.glb) */
+const MONITOR = { x: 0.05, y: 1.16, z: -0.08, width: 0.85, height: 0.42 }
 
 export interface ShelfInfo {
   /** Grip line, world space: centre of the shelf front edge */
@@ -35,6 +37,8 @@ export class DeskCorner {
   wallZ = 0
   readonly shelf: ShelfInfo
   readonly screen: ScreenPainter | null
+  readonly window: WindowWall
+  private lastT = 0
 
   // height field (group-local grid)
   private hx0 = 0
@@ -72,27 +76,17 @@ export class DeskCorner {
     this.group.rotation.y = yaw
     this.group.updateMatrixWorld(true)
 
-    // Half-wall behind the desk, shelf on two slim posts above it
+    // Wall behind the desk with a window over the monitor, shelf to the left
     this.wallZ = this.deskBox.min.z - 0.1
     const wallMat = new THREE.MeshStandardMaterial({ color: 0xf1edf8, roughness: 0.95 })
-    const wall = new THREE.Mesh(new THREE.BoxGeometry(WALL.width, WALL.height, WALL.thickness), wallMat)
-    wall.position.set(0, WALL.height / 2, this.wallZ - WALL.thickness / 2)
-    wall.receiveShadow = true
-    wall.castShadow = true
-    this.group.add(wall)
+    this.window = new WindowWall(WALL.width, WALL.height, WALL.thickness, this.wallZ, wallMat)
+    this.group.add(this.window.group)
 
     const wood = new THREE.MeshStandardMaterial({ color: 0xd9c4a5, roughness: 0.7 })
     const shelf = new THREE.Mesh(new THREE.BoxGeometry(SHELF.length, SHELF.thickness, SHELF.depth), wood)
     shelf.position.set(SHELF.x, SHELF.y, this.wallZ - WALL.thickness / 2 + SHELF.depth / 2 - 0.02)
     shelf.castShadow = true
     this.group.add(shelf)
-    const panelW = PANEL.x1 - PANEL.x0
-    const panelH = PANEL.height - WALL.height
-    const panel = new THREE.Mesh(new THREE.BoxGeometry(panelW, panelH, WALL.thickness), wallMat)
-    panel.position.set((PANEL.x0 + PANEL.x1) / 2, WALL.height + panelH / 2, this.wallZ - WALL.thickness / 2)
-    panel.castShadow = true
-    panel.receiveShadow = true
-    this.group.add(panel)
 
     // Soft rug
     const rug = new THREE.Mesh(
@@ -148,7 +142,7 @@ export class DeskCorner {
         }
         // half-wall
         if (Math.abs(lx) < WALL.width / 2 && lz > this.wallZ - WALL.thickness && lz < this.wallZ) {
-          h = Math.max(h, lx > PANEL.x0 && lx < PANEL.x1 ? PANEL.height : WALL.height)
+          h = Math.max(h, WALL.height)
         }
         this.heights[iz * this.nx + ix] = h
       }
@@ -204,6 +198,14 @@ export class DeskCorner {
 
   tick(t: number) {
     this.screen?.tick(t)
+    this.window.tick(Math.min(0.1, Math.max(0, t - this.lastT)))
+    this.lastT = t
+  }
+
+  /** Monitor centre (world) and the direction it faces */
+  monitor(center: THREE.Vector3, normal: THREE.Vector3) {
+    center.set(MONITOR.x, MONITOR.y, MONITOR.z).applyMatrix4(this.group.matrixWorld)
+    normal.set(0, 0, 1).applyQuaternion(this.group.quaternion)
   }
 }
 

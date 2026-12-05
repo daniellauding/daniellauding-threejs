@@ -20,6 +20,9 @@ export const CLIP = {
   standUp: 'Sit_to_Stand_Transition_M',
   drinkSit: 'Sit_and_Drink',
   drinkStand: 'Stand_and_Drink',
+  lieDown: 'Sleep_Normally',
+  sideLie: 'Stand_To_Side_Lying',
+  handstand: 'Handstand_Flip',
 } as const
 
 export type ClipKey = keyof typeof CLIP
@@ -28,7 +31,7 @@ export type ClipKey = keyof typeof CLIP
  * Clips whose Hips x/z and yaw are locked so only the controller moves/turns him.
  * Jumps also lose their vertical lift (physics does the height).
  */
-const IN_PLACE: ClipKey[] = ['idle', 'walk', 'run', 'sneak', 'duck', 'jump', 'jumpRun', 'wave', 'dance', 'fall', 'drinkStand']
+const IN_PLACE: ClipKey[] = ['idle', 'walk', 'run', 'sneak', 'duck', 'jump', 'jumpRun', 'wave', 'dance', 'fall', 'drinkStand', 'lieDown', 'sideLie', 'handstand']
 const NO_LIFT: ClipKey[] = ['jump', 'jumpRun']
 
 const _q = new THREE.Quaternion()

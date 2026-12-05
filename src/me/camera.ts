@@ -46,6 +46,32 @@ export class OrbitRig {
     el.addEventListener('wheel', this.onWheel, { passive: false })
   }
 
+  /** Close-up (monitor): blends the orbit camera towards this pose, 0..1 */
+  private focusW = 0
+  private focusOn = false
+  private readonly focusPos = new THREE.Vector3()
+  private readonly focusLook = new THREE.Vector3()
+  private readonly _p = new THREE.Vector3()
+  private readonly _l = new THREE.Vector3()
+
+  /** Glide to a close-up (camera at `pos` looking at `look`), or back with null */
+  focus(pos: THREE.Vector3 | null, look?: THREE.Vector3) {
+    this.focusOn = !!pos
+    if (pos && look) {
+      this.focusPos.copy(pos)
+      this.focusLook.copy(look)
+    }
+  }
+
+  get focused() {
+    return this.focusOn
+  }
+
+  /** 0..1 how far into the close-up the camera is */
+  get focusAmount() {
+    return this.focusW
+  }
+
   /** True while the user is orbiting (so a left-drag is not also a grab) */
   get orbiting() {
     return this.drag !== null
@@ -134,6 +160,14 @@ export class OrbitRig {
       this.target.z + Math.cos(this.yaw) * c * this.distance,
     )
     this.camera.lookAt(this.target)
+    this.focusW += ((this.focusOn ? 1 : 0) - this.focusW) * Math.min(1, dt * 3.5)
+    if (this.focusW > 0.002) {
+      const e = this.focusW * this.focusW * (3 - 2 * this.focusW)
+      this._p.copy(this.camera.position).lerp(this.focusPos, e)
+      this._l.copy(this.target).lerp(this.focusLook, e)
+      this.camera.position.copy(this._p)
+      this.camera.lookAt(this._l)
+    }
   }
 
   resize(w: number, h: number) {

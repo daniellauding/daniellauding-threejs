@@ -22,15 +22,16 @@ export function hintsFor(m: Me, style: HintStyle = 'keys'): Hint[] {
       return [
         ['WASD', 'åk', 'ride'],
         ['Shift', 'fortare', 'faster'],
-        [SPACE, 'snurra', 'spin'],
+        [SPACE, 'hoppa med stolen', 'hop the chair'],
         ['K', 'kaffe', 'coffee'],
+        ['Z', 'närbild på skärmen', 'screen close-up'],
         ['F', 'luta dig bakåt', 'lean back'],
         ['E', 'res dig', 'stand up'],
       ]
     case 'sipping':
       return []
     case 'leaningBack':
-      return [['F', 'sitt upp', 'sit up'], [SPACE, 'snurra', 'spin'], ['E', 'res dig', 'stand up']]
+      return [['F', 'sitt upp', 'sit up'], [SPACE, 'hoppa med stolen', 'hop the chair'], ['E', 'res dig', 'stand up']]
     case 'sleeping':
       return [['', 'valfri tangent väcker', 'any key wakes him']]
     case 'sittingDown':
@@ -51,6 +52,7 @@ export function hintsFor(m: Me, style: HintStyle = 'keys'): Hint[] {
   else out.push([SPACE, 'hoppa', 'jump'])
   out.push(m.nearChair() ? ['E', 'sätt dig', 'sit down'] : ['E', 'gå till stolen', 'go to the chair'])
   out.push(['K', 'kaffe', 'coffee'], ['T', 'känslor', 'emotes'])
+  if (m.nearDesk()) out.push(['V', 'öppna fönstret', 'open the window'])
   return out
 }
 

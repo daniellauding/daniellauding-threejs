@@ -30,7 +30,6 @@ export class EmoteWheel {
     this.anchor = anchor
     this.el.className = 'me-wheel'
     this.el.hidden = true
-    this.el.setAttribute('role', 'menu')
     this.el.addEventListener('click', this.onClick)
     document.body.appendChild(this.el)
     document.addEventListener('pointerdown', this.onOutside, true)
@@ -53,7 +52,7 @@ export class EmoteWheel {
         .map(([, icon, sv, en], i) => {
           const a = angle(i)
           const label = this.lang === 'sv' ? sv : en
-          return `<button type="button" role="menuitem" data-i="${i}" aria-label="${label}" style="--x:${(Math.cos(a) * r).toFixed(1)}px;--y:${(Math.sin(a) * r).toFixed(1)}px"><span aria-hidden="true">${icon}</span><i>${i + 1} · ${label}</i></button>`
+          return `<button type="button" data-i="${i}" aria-label="${label}" style="--x:${(Math.cos(a) * r).toFixed(1)}px;--y:${(Math.sin(a) * r).toFixed(1)}px"><span aria-hidden="true">${icon}</span><i>${i + 1} · ${label}</i></button>`
         })
         .join('') + '<p aria-hidden="true">T</p>'
     let [x, y] = this.anchor()

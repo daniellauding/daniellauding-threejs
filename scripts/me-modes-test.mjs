@@ -145,6 +145,16 @@ async function open(query, viewport, touch = false) {
     await touch('touchEnd', [])
   }
   const tap = async (x, y) => { await touch('touchStart', [[x, y]]); await sleep(40); await touch('touchEnd', []) }
+  /** A flick as one task of pointer events: CDP touch moves arrive 100+ ms apart under
+   *  swiftshader (more under load), which would read as a slow drag */
+  const flick = (x0, x1, y) => page.evaluate(([x0, x1, y]) => {
+    const cv = document.querySelector('#me canvas')
+    const o = { pointerId: 7, pointerType: 'touch', isPrimary: true, bubbles: true, clientY: y }
+    cv.dispatchEvent(new PointerEvent('pointerdown', { ...o, clientX: x0 }))
+    window.dispatchEvent(new PointerEvent('pointermove', { ...o, clientX: (x0 + x1) / 2 }))
+    window.dispatchEvent(new PointerEvent('pointermove', { ...o, clientX: x1 }))
+    window.dispatchEvent(new PointerEvent('pointerup', { ...o, clientX: x1 }))
+  }, [x0, x1, y])
 
   await ev('d.step(1)')
   let m = await metrics()
@@ -159,7 +169,7 @@ async function open(query, viewport, touch = false) {
   // quick swipe right → walks right
   const cy = rect[1] + rect[3] * 0.75
   let x0 = m.pos[0]
-  await drag([120, cy], [320, cy], 0, 2)
+  await flick(120, 320, cy)
   m = await metrics()
   check('mobile: quick swipe sets a walk target', !!m.steer, m.steer)
   await ev('d.step(2.5)')
@@ -167,17 +177,9 @@ async function open(query, viewport, touch = false) {
   check('mobile: swipe right → he walks right (camera-relative)', m.pos[0] > x0 + 1.2, { from: x0, to: m.pos[0], state: m.state })
   await page.screenshot({ path: path.join(OUT, 'mobile-1-swipe.png') })
 
-  // short swipe left – synthetic pointer events in one task, so the speed is a
-  // real flick (CDP touch moves arrive 100+ ms apart under swiftshader)
+  // short swipe left
   x0 = m.pos[0]
-  await page.evaluate(([y]) => {
-    const cv = document.querySelector('#me canvas')
-    const o = { pointerId: 7, pointerType: 'touch', isPrimary: true, bubbles: true, clientY: y }
-    cv.dispatchEvent(new PointerEvent('pointerdown', { ...o, clientX: 250 }))
-    window.dispatchEvent(new PointerEvent('pointermove', { ...o, clientX: 210 }))
-    window.dispatchEvent(new PointerEvent('pointermove', { ...o, clientX: 170 }))
-    window.dispatchEvent(new PointerEvent('pointerup', { ...o, clientX: 170 }))
-  }, [cy])
+  await flick(250, 170, cy)
   await ev('d.step(2.5)')
   m = await metrics()
   check('mobile: short swipe left → a short walk left', m.pos[0] < x0 - 0.6 && m.pos[0] > x0 - 2, { from: x0, to: m.pos[0] })

@@ -79,8 +79,12 @@ export class OrbitRig {
     this.zoom(e.deltaY * 0.01)
   }
 
+  /** Zoom range (camera distance, metres) */
+  minDist = 3
+  maxDist = 18
+
   zoom(d: number) {
-    this.distT = THREE.MathUtils.clamp(this.distT + d, 3, 18)
+    this.distT = THREE.MathUtils.clamp(this.distT + d, this.minDist, this.maxDist)
   }
 
   turn(d: number) {

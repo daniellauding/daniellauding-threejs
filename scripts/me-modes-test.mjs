@@ -148,6 +148,26 @@ async function open(query, viewport, touch = false) {
   await ev('d.step(0.6)')
   check('hero: let go → stops', (await metrics()).state === 'idle', (await metrics()).state)
 
+  // free roam: far out past the old room, the camera follows, he stays in the picture
+  await ev(`me.reset(0, 0.3, -Math.PI / 2); d.view(0, 0.17, 7.6); d.press('KeyA'); d.press('ShiftLeft'); d.step(3.5); d.release('KeyA'); d.release('ShiftLeft'); d.step(1.5)`)
+  m = await metrics()
+  const rr = await ev('return d.canvasRect()')
+  const inPic = (p) => p[0] > rr[0] && p[0] < rr[0] + rr[2] && p[1] > rr[1] && p[1] < rr[1] + rr[3]
+  check('hero: walks freely far out (no wall at the old room / frame)', m.pos[0] < -8, m.pos[0])
+  check('hero: camera follows – still in the picture', inPic(m.headScreen) && inPic(m.feetScreen), { head: m.headScreen, feet: m.feetScreen })
+  await page.screenshot({ path: path.join(OUT, 'hero-0-roam.png') })
+  await ev(`for (let i = 0; i < 20; i++) { d.press('Minus'); d.release('Minus') } d.step(1)`)
+  check('hero: - zooms far out (MMO style)', (await ev('return me.rig.distT')) > 20, await ev('return me.rig.distT'))
+  await ev(`me.rig.reset(); me.reset(-0.9, 0.3, 0.25); d.step(1.5)`)
+
+  // focus ring: not on click, yes on keyboard (Tab)
+  await page.mouse.click(60, 60)
+  const ringClick = await page.evaluate(() => getComputedStyle(document.getElementById('me')).outlineStyle)
+  await page.evaluate(() => { document.activeElement.blur(); })
+  await page.keyboard.press('Tab')
+  const ringTab = await page.evaluate(() => [document.activeElement.id, getComputedStyle(document.getElementById('me')).outlineStyle])
+  check('focus ring: none after a click, shown after Tab', ringClick === 'none' && ringTab[0] === 'me' && ringTab[1] === 'solid', { ringClick, ringTab })
+
   // speech bubble: stands still facing the camera, bubble above him
   await ev(`me.reset(-0.9, 0.3, -1.4); me.steer = new d.three.Vector3(1, 0, 0.3); h.say('Hej! Välkommen in.', 3); d.step(1.5)`)
   m = await metrics()

@@ -132,7 +132,8 @@ export interface MeDebug {
 const ASSETS = ['me', 'desk', 'chair'] as const
 
 const BOUNDS: Record<Exclude<SceneMode, 'strip'>, Bounds> = {
-  hero: { minX: -3.4, maxX: 3.4, minZ: -2.2, maxZ: 1.5, ceiling: 3.6 },
+  // hero: free roam far out into the empty floor (the camera follows him)
+  hero: { minX: -14, maxX: 14, minZ: -9, maxZ: 9, ceiling: 3.6 },
   mobile: { minX: -1.7, maxX: 2.2, minZ: -1.9, maxZ: 1.0, ceiling: 3.2 },
 }
 const HERO_VIEW: CameraHome = { yaw: 0, pitch: 0.17, distance: 7.6, target: new THREE.Vector3(0.2, 0.85, -0.3) }
@@ -246,6 +247,12 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     const c = rig.camera.position
     return Math.atan2(c.x - me.pos.x, c.z - me.pos.z)
   }
+  // focus ring only for keyboard users: a click marks the focus as pointer focus
+  container.addEventListener('pointerdown', () => container.setAttribute('data-pointer', ''), true)
+  const onTab = (e: KeyboardEvent) => {
+    if (e.key === 'Tab') container.removeAttribute('data-pointer')
+  }
+  window.addEventListener('keydown', onTab, true)
   // keyboard focus on click (mouse/pen); a touch should not draw a focus ring
   canvas.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'touch' && mode !== 'strip') container.focus({ preventScroll: true })
@@ -361,9 +368,12 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
       hints.style = next === 'mobile' ? 'touch' : 'keys'
     }
     if (!strip) Object.assign(bounds, BOUNDS[next])
+    // scrollOnWalk needs a front edge to push against: keep the hero room small then
+    if (next === 'hero' && opts.scrollOnWalk) Object.assign(bounds, { minX: -3.4, maxX: 3.4, minZ: -2.2, maxZ: 1.5 })
     rig.camera.fov = 30
     rig.camera.updateProjectionMatrix()
     if (next === 'hero') rig.setHome(HERO_VIEW)
+    rig.maxDist = next === 'hero' ? 26 : 18
     rig.follow = next === 'mobile' ? 0.3 : 0.35
     if (prev === 'strip' || strip || first) {
       chair.position.copy(chair.home)
@@ -422,8 +432,8 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
    */
   const keepInFrame = () => {
     if (!me.grounded && me.state !== 'walkToChair' && me.state !== 'jump') return
-    // hero: the keyboard may roam the whole room (the camera follows); only walk targets are held in
-    if (mode === 'hero' && !me.steer && me.state !== 'walkToChair') return
+    // hero: free roam – the camera follows instead of a wall at the frame
+    if (mode === 'hero') return
     const p = me.pos
     const m = mode === 'strip' ? 0.97 : 0.9
     if (inFrame(p.x, p.y, p.z, m) && inFrame(p.x, p.y + 1.75, p.z, m)) return
@@ -488,9 +498,16 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     keepInFrame()
     activityStep(dt)
     if (!reduced && mode !== 'strip') desk.tick(me.clock)
+    // hero: close to the desk the view stays framed on the corner; walking away
+    // it follows him more and more, so he never leaves the picture
+    if (mode === 'hero') {
+      const away = Math.hypot(me.pos.x - HERO_VIEW.target.x, me.pos.z - HERO_VIEW.target.z)
+      rig.follow = THREE.MathUtils.clamp(0.35 + (away - 1.8) * 0.3, 0.35, 1)
+    }
     rig.update(dt, me.pos)
     // the shadow camera only covers ±5 m: in the long strip it walks along with him
     if (mode === 'strip') sun.target.position.set(me.pos.x, 0, 0)
+    else if (Math.hypot(me.pos.x, me.pos.z) > 3.5) sun.target.position.set(me.pos.x * 0.6, 0, me.pos.z * 0.6)
     else sun.target.position.set(0, 0, 0)
     sun.position.copy(sun.target.position).add(SUN_OFFSET)
     hints?.update(me)
@@ -572,6 +589,7 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
       touch.dispose()
       dragWalk.dispose()
       pad.dispose()
+      window.removeEventListener('keydown', onTab, true)
       stripSwipe.dispose()
       bubble.dispose()
       stripTap.dispose()

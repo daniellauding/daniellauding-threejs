@@ -8,7 +8,7 @@ import type { OrbitRig } from './camera'
 import { BODY_RADIUS, GRAVITY, moveBody, STEP_UP, supportAt, type Bounds } from './physics'
 import { ALLOWED, STATES, WAVE_TIME, type EnterArgs, type StateName } from './states'
 import { CHAIR, CLIP_SPEED, JUMP_VELOCITY, MAX_TURN, MUG, SEAT, SPEED, STAND_TALL_AFTER, TURN_RATE } from './tuning'
-import { handRaise, handToMouth, limitArms, lookAt, makeMug, recline, sinkIntoSeat, standTall, Typing, waveArm } from './body'
+import { handRaise, handToMouth, limitArms, lookAt, makeMug, recline, relaxArms, sinkIntoSeat, standTall, Typing, waveArm } from './body'
 import type { ClipKey } from './clips'
 
 type Loco = 'idle' | 'walk' | 'run' | 'duck' | 'sneak'
@@ -749,6 +749,8 @@ export class Me {
     if (this.tallW > 0.002) {
       root.updateMatrixWorld(true)
       standTall(av, this.tallW)
+      // the wave owns the right arm; otherwise both arms hang relaxed
+      if (this.state === 'idle') relaxArms(av, this.tallW)
     }
     if (this.lookW > 0.002 && !this.seatedNow) {
       root.updateMatrixWorld(true)

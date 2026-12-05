@@ -269,6 +269,30 @@ export function standTall(av: Avatar, w: number) {
  * Turn neck + head towards a world point, at most `max` radians away from
  * where the body faces (split between neck and head).
  */
+/**
+ * Relaxed arms for the tall stance: Idle hangs the hands against the thighs
+ * (reads as holding the trousers). Hands a hand's width out from the legs and
+ * a little forward, elbows softly bent and pointing back-out.
+ */
+export function relaxArms(av: Avatar, w: number) {
+  if (w < 0.002) return
+  basis(av)
+  av.torsoUp(_up)
+  for (const s of ['Left', 'Right'] as const) {
+    const up = av.bones[`${s}Arm`]
+    const mid = av.bones[`${s}ForeArm`]
+    const end = av.bones[`${s}Hand`]
+    if (!up || !mid || !end) continue
+    const side = s === 'Left' ? -1 : 1
+    up.getWorldPosition(_a)
+    _t.copy(_a).addScaledVector(_up, -0.5).addScaledVector(_rt, side * 0.11).addScaledVector(_fw, 0.07)
+    _b.copy(_a).addScaledVector(_up, -0.28).addScaledVector(_rt, side * 0.1).addScaledVector(_fw, -0.12)
+    twoBoneIK(up, mid, end, _t, w, _b)
+    end.quaternion.slerp(bindLocal(av, end as THREE.Bone), w * 0.5)
+    end.updateMatrixWorld(true)
+  }
+}
+
 export function lookAt(av: Avatar, target: THREE.Vector3, w: number, max = Math.PI / 3) {
   if (w < 0.002) return
   const head = av.bones.Head

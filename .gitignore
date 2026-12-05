@@ -25,3 +25,6 @@ dist-ssr
 
 # Test scene screenshots (scripts/me-test.mjs)
 test-output
+
+# Embed bundle (npm run build:embed)
+dist-embed

@@ -14,6 +14,7 @@ import { BODY_RADIUS, type Bounds } from './physics'
 import type { StateName } from './states'
 import { StripTap, TouchControls, Wander, screenOf as screenOfCam } from './touch'
 import { EmoteWheel } from './wheel'
+import { bytesOnlyImages } from './bytes-images'
 import * as TUNING from './tuning'
 
 export type { StateName } from './states'
@@ -105,8 +106,8 @@ export interface MeDebug {
   canvasRect(): [number, number, number, number]
   /** Live tuning objects (mutable, for experiments) */
   tuning: typeof TUNING
-  /** The three.js namespace (probes in tests) */
-  three: typeof THREE
+  /** A few three.js classes for probes in tests (not the whole namespace: that would defeat tree-shaking) */
+  three: { Vector3: typeof THREE.Vector3; Raycaster: typeof THREE.Raycaster }
 }
 
 const ASSETS = ['me', 'desk', 'chair'] as const
@@ -181,6 +182,8 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
 
   const loader = new GLTFLoader()
   loader.setMeshoptDecoder(MeshoptDecoder)
+  // bytes in → no URL, no fetch, also for the textures inside the GLBs
+  if (opts.assets) loader.register(bytesOnlyImages)
   const [meG, deskG, chairG] = (await Promise.all(
     ASSETS.map((f) => (opts.assets ? loader.parseAsync(opts.assets[f], '') : loader.loadAsync(`${base}${f}.glb`))),
   )) as GLTF[]
@@ -472,7 +475,7 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
         me.go('thrown')
       },
       tuning: TUNING,
-      three: THREE,
+      three: { Vector3: THREE.Vector3, Raycaster: THREE.Raycaster },
       screenOf: (x, y, z) => screenOfCam(camera(), canvas.getBoundingClientRect(), x, y, z),
       hints: () => hints?.el.textContent ?? '',
       canvasRect() {

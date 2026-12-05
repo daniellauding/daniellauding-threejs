@@ -6,8 +6,9 @@ import type { DeskCorner } from './world'
 import type { Keys } from './input'
 import type { OrbitRig } from './camera'
 import { BODY_RADIUS, GRAVITY, moveBody, STEP_UP, supportAt, type Bounds } from './physics'
-import { ALLOWED, STATES, type EnterArgs, type StateName } from './states'
-import { CHAIR, CLIP_SPEED, MAX_TURN, SPEED, TURN_RATE } from './tuning'
+import { ALLOWED, STATES, WAVE_TIME, type EnterArgs, type StateName } from './states'
+import { CHAIR, CLIP_SPEED, JUMP_VELOCITY, MAX_TURN, SEAT, SPEED, TURN_RATE } from './tuning'
+import { limitArms, recline, sinkIntoSeat, Typing, waveArm } from './body'
 import type { ClipKey } from './clips'
 
 type Loco = 'idle' | 'walk' | 'run' | 'duck' | 'sneak'
@@ -33,6 +34,9 @@ const REACH = 2.1
  *   3. leg paddle   – alternating UpLeg/Leg swing while the chair rolls
  *   4. hang         – arms straight up, hands pinned to the shelf edge
  *   5. tumble       – pivot rotation while thrown
+ *   6. arm limit    – no upper arm above shoulder height (hoodie skinning)
+ *   7. seat sink    – hips down onto the seat, knees bend via IK
+ *   8. typing       – hands on keyboard/mouse while seated at the desk
  */
 export class Me {
   state: StateName = 'idle'
@@ -47,6 +51,19 @@ export class Me {
   readonly sitFrom = new THREE.Vector3()
   sitFromYaw = 0
   lastInput = -99
+  /** Walk here when no key is held (touch "go there", strip wander); cleared on arrival */
+  steer: THREE.Vector3 | null = null
+  steerRun = false
+  /** Strip: only left/right, no depth */
+  lane = false
+  /** Chair available (hidden in the strip) */
+  chairOn = true
+  jumpV = JUMP_VELOCITY
+  /** State to go to once seated (emote "lean back"/"sleep" from standing) */
+  afterSit: StateName | null = null
+  readonly typing = new Typing()
+  private waveW = 0
+  private reclineW = 0
 
   private seatW = 0
   private settle = new THREE.Vector3()
@@ -65,7 +82,7 @@ export class Me {
 
   readonly avatar: Avatar
   readonly chair: Chair
-  readonly desk: DeskCorner | null
+  desk: DeskCorner | null
   readonly keys: Keys
   readonly rig: OrbitRig
   readonly bounds: Bounds
@@ -84,6 +101,73 @@ export class Me {
 
   onState(fn: (to: StateName, from: StateName) => void) {
     this.listeners.push(fn)
+  }
+
+  /** Hard reset to standing idle at (x, z) – used when the scene changes mode */
+  reset(x: number, z: number, yaw = this.yaw) {
+    const from = this.state
+    this.state = 'idle'
+    this.t = 0
+    this.seatW = 0
+    this.hangW = 0
+    this.settleW = 0
+    this.steer = null
+    this.afterSit = null
+    this.vel.set(0, 0, 0)
+    this.pos.set(x, supportAt(x, z, this.desk), z)
+    this.yaw = yaw
+    this.avatar.pivot.quaternion.identity()
+    this.avatar.play('idle', { fade: 0.2 })
+    if (from !== 'idle') for (const l of this.listeners) l('idle', from)
+  }
+
+  get grounded() {
+    return ['idle', 'walk', 'run', 'duck', 'sneak', 'dance', 'wave', 'drinking'].includes(this.state)
+  }
+
+  get seatedNow() {
+    return !!STATES[this.state].seated
+  }
+
+  /** Hop (touch/tap or Space). Seated: spin the chair instead. */
+  hop() {
+    this.lastInput = this.clock
+    if (this.seatedNow) {
+      if (this.state !== 'sittingDown' && this.state !== 'standingUp') this.chair.spin += CHAIR.spinImpulse
+      return
+    }
+    if (!this.grounded) return
+    this.go('jump', { impulse: this.jumpV })
+  }
+
+  /** Emote wheel / shortcuts. Returns false when it can't happen here. */
+  emote(name: 'dance' | 'coffee' | 'sit' | 'lean' | 'sleep' | 'wave'): boolean {
+    this.lastInput = this.clock
+    const seated = this.seatedNow
+    switch (name) {
+      case 'dance':
+        if (seated) return false
+        return this.go(this.state === 'dance' ? 'idle' : 'dance')
+      case 'wave':
+        return !seated && this.go('wave')
+      case 'coffee':
+        if (seated) return ['seated', 'ridingChair', 'leaningBack'].includes(this.state) && this.go('sipping')
+        return this.grounded && this.go('drinking')
+      case 'sit':
+      case 'lean':
+      case 'sleep': {
+        if (!this.chairOn) return false
+        const want: StateName | null = name === 'lean' ? 'leaningBack' : name === 'sleep' ? 'sleeping' : null
+        if (seated) {
+          if (!want) return true
+          if (want === 'sleeping' && !this.atDesk()) return false
+          return this.go(want)
+        }
+        if (!this.grounded) return false
+        this.afterSit = want
+        return this.go(this.chairDistance() < CHAIR.sitReach ? 'sittingDown' : 'walkToChair')
+      }
+    }
   }
 
   // ---------------------------------------------------------------- FSM
@@ -124,6 +208,7 @@ export class Me {
     if (code === 'KeyR') return this.rig.reset()
     if (code === 'Equal') return this.rig.zoom(-1)
     if (code === 'Minus') return this.rig.zoom(1)
+    if (code === 'KeyK') return void this.emote('coffee')
     const next = STATES[this.state].key?.(this, code)
     if (next) this.go(next)
   }
@@ -137,8 +222,10 @@ export class Me {
     if (next && next !== this.state) this.go(next)
 
     // Chair: rides if driven, otherwise coasts; bumps when walked into
-    this.chair.update(dt, this.desk, this.bounds, this.chairDrive)
-    this.bumpChair()
+    if (this.chairOn) {
+      this.chair.update(dt, this.desk, this.bounds, this.chairDrive)
+      this.bumpChair()
+    }
 
     // Root transform from the controller
     const root = this.avatar.root
@@ -154,11 +241,19 @@ export class Me {
 
   /** Camera-relative input → world direction (unit or zero) */
   inputDir(out: THREE.Vector3) {
-    const { x, y } = this.keys.axis()
+    const { x, y } = this.axis()
+    if (this.lane) return out.set(x, 0, 0)
     this.rig.floorBasis(_fwd, _right)
     out.set(0, 0, 0).addScaledVector(_fwd, -y).addScaledVector(_right, x)
     if (out.lengthSq() > 0) out.normalize()
     return out
+  }
+
+  /** Key axis; in the strip there is no depth */
+  axis() {
+    const a = this.keys.axis()
+    if (this.lane) a.y = 0
+    return a
   }
 
   private turnTo(target: number, dt: number) {
@@ -169,14 +264,32 @@ export class Me {
   /** Walk/run/sneak on the floor or the desk. Returns the locomotion state the input asks for. */
   groundMove(dt: number): Loco | 'fall' {
     const dir = this.inputDir(_dir)
+    let run = this.keys.shift
+    let ease = 1
+    if (dir.lengthSq() > 0) this.steer = null
+    else if (this.steer) {
+      dir.set(this.steer.x - this.pos.x, 0, this.steer.z - this.pos.z)
+      if (this.lane) dir.z = 0
+      const d = dir.length()
+      if (d < 0.08) {
+        this.steer = null
+        dir.set(0, 0, 0)
+      } else {
+        dir.divideScalar(d)
+        run = this.steerRun && d > 0.7
+        ease = Math.min(1, d * 2.5)
+      }
+    }
     const moving = dir.lengthSq() > 0
     const duck = this.keys.duck
-    const speed = duck ? SPEED.sneak : this.keys.shift ? SPEED.run : SPEED.walk
+    const speed = (duck ? SPEED.sneak : run ? SPEED.run : SPEED.walk) * ease
     const a = 1 - Math.exp(-dt * 12)
     this.vel.x += (dir.x * speed - this.vel.x) * a
     this.vel.z += (dir.z * speed - this.vel.z) * a
     if (!moving && this.vel.lengthSq() < 0.0004) this.vel.set(0, 0, 0)
     if (moving) this.turnTo(Math.atan2(dir.x, dir.z), dt)
+    // strip: standing still, he turns to face the viewer
+    else if (this.lane && this.t > 0.6 && this.state === 'idle') this.turnTo(0, dt * 0.35)
     if (dt > 0) {
       const ground = moveBody(this.pos, this.vel.x * dt, this.vel.z * dt, this.desk, this.bounds)
       if (ground < this.pos.y - 0.05) return 'fall'
@@ -185,7 +298,7 @@ export class Me {
     this.syncClipRate()
     if (duck) return moving ? 'sneak' : 'duck'
     if (!moving) return 'idle'
-    return this.keys.shift ? 'run' : 'walk'
+    return run ? 'run' : 'walk'
   }
 
   /** Scale walk/run/sneak playback to the real ground speed so feet don't slide */
@@ -238,6 +351,7 @@ export class Me {
 
   /** Walking into the chair knocks it away and sets it spinning */
   private bumpChair() {
+    if (!this.chairOn) return
     if (STATES[this.state].seated || this.state === 'walkToChair' || this.state === 'held') return
     if (this.pos.y > this.chair.seatY) return
     const c = this.chair.position
@@ -474,6 +588,12 @@ export class Me {
     const av = this.avatar
     const root = av.root
 
+    // 6. arms never above the shoulders (except hanging from the shelf)
+    if (this.state !== 'hanging') {
+      root.updateMatrixWorld(true)
+      limitArms(av)
+    }
+
     // 3. legs paddle while the chair rolls (additive on top of the sit clip)
     if (this.state === 'ridingChair' || (this.state === 'seated' && this.chair.vel.length() > 0.1)) {
       const sp = this.chair.vel.length()
@@ -510,6 +630,33 @@ export class Me {
       const seat = this.chair.seatPoint(_a)
       root.position.x += (seat.x - _h.x) * seatW
       root.position.z += (seat.z - _h.z) * seatW
+      root.updateMatrixWorld(true)
+      // 7. down onto the seat (each clip has its own hip height), knees take up the difference
+      av.boneWorld('Hips', _h)
+      const drop = _h.y - (this.chair.seatY + this.chair.wobbleY + SEAT.hipAbove)
+      if (drop > 0) sinkIntoSeat(av, drop * seatW)
+    }
+
+    // procedural wave / recline (replace clips that lift the arms)
+    const waving = this.state === 'wave' && this.t < WAVE_TIME - 0.35
+    this.waveW += ((waving ? 1 : 0) - this.waveW) * (1 - Math.exp(-dt * 7))
+    if (this.state !== 'wave' && this.waveW < 0.01) this.waveW = 0
+    if (this.waveW > 0.002) {
+      root.updateMatrixWorld(true)
+      waveArm(av, this.waveW, this.t)
+    }
+    this.reclineW += ((this.state === 'leaningBack' ? 1 : 0) - this.reclineW) * (1 - Math.exp(-dt * 3))
+    if (this.reclineW > 0.002 && seatW > 0.001) {
+      root.updateMatrixWorld(true)
+      recline(av, this.reclineW)
+    }
+
+    // 8. typing at the desk
+    const typing = this.state === 'seated' && this.t > 0.5 && this.atDesk() && !!this.desk
+    this.typing.update(dt, typing, this.clock)
+    if (this.desk && this.typing.w > 0.002) {
+      root.updateMatrixWorld(true)
+      this.typing.apply(av, this.desk)
     }
 
     // 2. settle: keep the hips where they were while leaving the seat
@@ -548,7 +695,7 @@ export class Me {
    */
   scrollIntent() {
     if (!['walk', 'run', 'sneak', 'ridingChair'].includes(this.state)) return 0
-    const { y } = this.keys.axis()
+    const { y } = this.axis()
     if (y < 0) return -1
     if (y === 0) return 0
     const p = STATES[this.state].seated ? this.chair.position : this.pos

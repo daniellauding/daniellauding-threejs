@@ -13,6 +13,12 @@
       body.scroll #me { height: 78vh; }
       .after { display: none; max-width: 640px; margin: 0 auto; padding: 48px 16px 120vh; line-height: 1.6; }
       body.scroll .after { display: block; }
+      /* strip: a short bar along the bottom, page content above it */
+      body.strip .after { display: block; padding-bottom: 200px; }
+      body.strip #me { position: fixed; left: 0; right: 0; bottom: 0; height: 140px; }
+      /* mobile: the scene as one block in a scrolling page */
+      body.mobile #me { height: 70vh; }
+      body.mobile .after { display: block; }
     </style>
   </head>
   <body>

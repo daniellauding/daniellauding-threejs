@@ -8,7 +8,9 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "test:me": "node scripts/me-test.mjs"
+    "test:me": "node scripts/me-test.mjs",
+    "build:embed": "tsc --noEmit && vite build -c vite.embed.config.ts && node scripts/embed-size.mjs",
+    "test:modes": "node scripts/me-modes-test.mjs"
   },
   "devDependencies": {
     "@types/three": "^0.184.1",

@@ -1,0 +1,26 @@
+<!doctype html>
+<html lang="sv">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="theme-color" content="#f6f3fc" />
+    <title>Interactive Me</title>
+    <style>
+      :root { --bg: #f6f3fc; --fg: #2a2140; }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--fg); font-family: system-ui, -apple-system, sans-serif; }
+      #me { height: 100vh; width: 100%; }
+      body.scroll #me { height: 78vh; }
+      .after { display: none; max-width: 640px; margin: 0 auto; padding: 48px 16px 120vh; line-height: 1.6; }
+      body.scroll .after { display: block; }
+    </style>
+  </head>
+  <body>
+    <div id="me"></div>
+    <section class="after">
+      <h2>Selected work</h2>
+      <p>Testyta för <code>scrollOnWalk</code>: gå ned mot framkanten så rullar sidan.</p>
+    </section>
+    <script type="module" src="/src/me-dev.ts"></script>
+  </body>
+</html>

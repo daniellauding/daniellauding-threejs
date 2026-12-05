@@ -1,0 +1,556 @@
+import * as THREE from 'three'
+import type { Avatar } from './avatar'
+import type { Chair } from './chair'
+import { angleDiff, CHAIR_RADIUS } from './chair'
+import type { DeskCorner } from './world'
+import type { Keys } from './input'
+import type { OrbitRig } from './camera'
+import { BODY_RADIUS, GRAVITY, moveBody, STEP_UP, supportAt, type Bounds } from './physics'
+import { ALLOWED, STATES, type EnterArgs, type StateName } from './states'
+import { CHAIR, CLIP_SPEED, MAX_TURN, SPEED, TURN_RATE } from './tuning'
+import type { ClipKey } from './clips'
+
+type Loco = 'idle' | 'walk' | 'run' | 'duck' | 'sneak'
+
+const _h = new THREE.Vector3()
+const _a = new THREE.Vector3()
+const _b = new THREE.Vector3()
+const _fwd = new THREE.Vector3()
+const _right = new THREE.Vector3()
+const _dir = new THREE.Vector3()
+const _q = new THREE.Quaternion()
+const _axis = new THREE.Vector3()
+
+/** Arms-up reach from the feet to the grip, metres (measured on the rig ≈ 2.15) */
+const REACH = 2.1
+
+/**
+ * Character controller. Holds the physical state (pos/vel/yaw) and the single
+ * current StateName, runs the state table each frame, then applies the
+ * procedural layers on top of the mixer:
+ *   1. seat anchor  – pins Hips x/z to the chair's seat point (weight 0..1)
+ *   2. settle       – after leaving a seat, holds the hips still while clips cross-fade
+ *   3. leg paddle   – alternating UpLeg/Leg swing while the chair rolls
+ *   4. hang         – arms straight up, hands pinned to the shelf edge
+ *   5. tumble       – pivot rotation while thrown
+ */
+export class Me {
+  state: StateName = 'idle'
+  /** Seconds in the current state */
+  t = 0
+  clock = 0
+  readonly pos = new THREE.Vector3()
+  readonly vel = new THREE.Vector3()
+  yaw = 0
+  idleSince = 0
+  nextArgs: EnterArgs = {}
+  readonly sitFrom = new THREE.Vector3()
+  sitFromYaw = 0
+  lastInput = -99
+
+  private seatW = 0
+  private settle = new THREE.Vector3()
+  private settleW = 0
+  private chairDrive: THREE.Vector2 | null = null
+  private paddlePhase = 0
+  private hangGrip = new THREE.Vector3()
+  private hangW = 0
+  private hangReleasedAt = -99
+  private tumbleAxis = new THREE.Vector3(1, 0, 0)
+  private tumbleAngle = 0
+  private tumbleSpeed = 0
+  private resting = 0
+  readonly holdTarget = new THREE.Vector3()
+  private listeners: ((to: StateName, from: StateName) => void)[] = []
+
+  readonly avatar: Avatar
+  readonly chair: Chair
+  readonly desk: DeskCorner | null
+  readonly keys: Keys
+  readonly rig: OrbitRig
+  readonly bounds: Bounds
+
+  constructor(avatar: Avatar, chair: Chair, desk: DeskCorner | null, keys: Keys, rig: OrbitRig, bounds: Bounds) {
+    this.avatar = avatar
+    this.chair = chair
+    this.desk = desk
+    this.keys = keys
+    this.rig = rig
+    this.bounds = bounds
+    avatar.sampleHips()
+    avatar.play('idle', { fade: 0 })
+    keys.onPress((code) => this.onKey(code))
+  }
+
+  onState(fn: (to: StateName, from: StateName) => void) {
+    this.listeners.push(fn)
+  }
+
+  // ---------------------------------------------------------------- FSM
+
+  go(to: StateName, args: EnterArgs = this.nextArgs): boolean {
+    this.nextArgs = {}
+    if (to === this.state) return true
+    const from = this.state
+    if (!ALLOWED[from].includes(to)) {
+      console.warn(`[me] refused transition ${from} → ${to}`)
+      return false
+    }
+    this.avatar.boneWorld('Hips', _h)
+    STATES[from].exit?.(this, to)
+    this.state = to
+    this.t = 0
+    this.seatW = 0
+    this.hangW = 0
+    if (STATES[from].seated && !STATES[to].seated && to !== 'held') {
+      // Continuity: put the root where the new (in-place) pose has its hips under
+      // the current hips, and hold the hips there while the clips cross-fade.
+      const ref = this.avatar.hipsOf('idle')
+      this.pos.x = _h.x - (Math.cos(this.yaw) * ref.x + Math.sin(this.yaw) * ref.z)
+      this.pos.z = _h.z - (-Math.sin(this.yaw) * ref.x + Math.cos(this.yaw) * ref.z)
+      this.pos.y = supportAt(this.pos.x, this.pos.z, this.desk)
+      this.settle.copy(_h)
+      this.settleW = 1
+    }
+    if (from === 'held' || from === 'thrown' || from === 'hanging') this.avatar.pivot.quaternion.identity()
+    STATES[to].enter?.(this, from, args)
+    for (const l of this.listeners) l(to, from)
+    return true
+  }
+
+  private onKey(code: string) {
+    this.lastInput = this.clock
+    if (code === 'KeyQ') return this.rig.turn(Math.PI / 4)
+    if (code === 'KeyR') return this.rig.reset()
+    if (code === 'Equal') return this.rig.zoom(-1)
+    if (code === 'Minus') return this.rig.zoom(1)
+    const next = STATES[this.state].key?.(this, code)
+    if (next) this.go(next)
+  }
+
+  update(dt: number) {
+    this.clock += dt
+    this.t += dt
+    if (this.keys.anyDown()) this.lastInput = this.clock
+    this.chairDrive = null
+    const next = STATES[this.state].update(this, dt)
+    if (next && next !== this.state) this.go(next)
+
+    // Chair: rides if driven, otherwise coasts; bumps when walked into
+    this.chair.update(dt, this.desk, this.bounds, this.chairDrive)
+    this.bumpChair()
+
+    // Root transform from the controller
+    const root = this.avatar.root
+    root.position.copy(this.pos)
+    if (STATES[this.state].seated) root.position.y += this.chair.wobbleY
+    root.rotation.y = this.yaw
+
+    this.avatar.update(dt)
+    this.applyLayers(dt)
+  }
+
+  // ---------------------------------------------------------------- ground movement
+
+  /** Camera-relative input → world direction (unit or zero) */
+  inputDir(out: THREE.Vector3) {
+    const { x, y } = this.keys.axis()
+    this.rig.floorBasis(_fwd, _right)
+    out.set(0, 0, 0).addScaledVector(_fwd, -y).addScaledVector(_right, x)
+    if (out.lengthSq() > 0) out.normalize()
+    return out
+  }
+
+  private turnTo(target: number, dt: number) {
+    const step = angleDiff(target, this.yaw) * (1 - Math.exp(-TURN_RATE * dt))
+    this.yaw += THREE.MathUtils.clamp(step, -MAX_TURN * dt, MAX_TURN * dt)
+  }
+
+  /** Walk/run/sneak on the floor or the desk. Returns the locomotion state the input asks for. */
+  groundMove(dt: number): Loco | 'fall' {
+    const dir = this.inputDir(_dir)
+    const moving = dir.lengthSq() > 0
+    const duck = this.keys.duck
+    const speed = duck ? SPEED.sneak : this.keys.shift ? SPEED.run : SPEED.walk
+    const a = 1 - Math.exp(-dt * 12)
+    this.vel.x += (dir.x * speed - this.vel.x) * a
+    this.vel.z += (dir.z * speed - this.vel.z) * a
+    if (!moving && this.vel.lengthSq() < 0.0004) this.vel.set(0, 0, 0)
+    if (moving) this.turnTo(Math.atan2(dir.x, dir.z), dt)
+    if (dt > 0) {
+      const ground = moveBody(this.pos, this.vel.x * dt, this.vel.z * dt, this.desk, this.bounds)
+      if (ground < this.pos.y - 0.05) return 'fall'
+      this.pos.y = ground
+    }
+    this.syncClipRate()
+    if (duck) return moving ? 'sneak' : 'duck'
+    if (!moving) return 'idle'
+    return this.keys.shift ? 'run' : 'walk'
+  }
+
+  /** Scale walk/run/sneak playback to the real ground speed so feet don't slide */
+  private syncClipRate() {
+    const cur = this.avatar.current
+    if (cur !== 'walk' && cur !== 'run' && cur !== 'sneak') return
+    const a = this.avatar.actions.get(cur)
+    if (!a) return
+    const v = Math.hypot(this.vel.x, this.vel.z)
+    a.timeScale = THREE.MathUtils.clamp(v / CLIP_SPEED[cur], 0.3, 1.9)
+  }
+
+  /** Airborne integration. Returns true on landing. */
+  airMove(dt: number) {
+    const dir = this.inputDir(_dir)
+    if (dir.lengthSq() > 0) {
+      const a = 1 - Math.exp(-dt * 4)
+      const sp = Math.max(SPEED.airControl, Math.hypot(this.vel.x, this.vel.z))
+      this.vel.x += (dir.x * sp - this.vel.x) * a
+      this.vel.z += (dir.z * sp - this.vel.z) * a
+      this.turnTo(Math.atan2(dir.x, dir.z), dt)
+    }
+    this.vel.y -= GRAVITY * dt
+    this.pos.y += this.vel.y * dt
+    const ground = moveBody(this.pos, this.vel.x * dt, this.vel.z * dt, this.desk, this.bounds)
+    if (this.pos.y <= ground && this.vel.y <= 0) {
+      this.pos.y = ground
+      this.vel.y = 0
+      return true
+    }
+    return false
+  }
+
+  /** Walk towards a point; true when arrived */
+  walkTowards(target: THREE.Vector3, speed: number, dt: number) {
+    _dir.set(target.x - this.pos.x, 0, target.z - this.pos.z)
+    const d = _dir.length()
+    if (d < 0.06) {
+      this.vel.set(0, 0, 0)
+      return true
+    }
+    _dir.divideScalar(d)
+    const sp = Math.min(speed, d * 4)
+    this.vel.set(_dir.x * sp, 0, _dir.z * sp)
+    this.turnTo(Math.atan2(_dir.x, _dir.z), dt)
+    this.pos.y = moveBody(this.pos, this.vel.x * dt, this.vel.z * dt, this.desk, this.bounds)
+    this.syncClipRate()
+    return false
+  }
+
+  /** Walking into the chair knocks it away and sets it spinning */
+  private bumpChair() {
+    if (STATES[this.state].seated || this.state === 'walkToChair' || this.state === 'held') return
+    if (this.pos.y > this.chair.seatY) return
+    const c = this.chair.position
+    const dx = c.x - this.pos.x
+    const dz = c.z - this.pos.z
+    const d = Math.hypot(dx, dz)
+    if (d > CHAIR.bumpDist || d < 1e-4) return
+    const nx = dx / d
+    const nz = dz / d
+    // only when actually walking into it (standing up next to it is not a bump)
+    if (this.vel.x * nx + this.vel.z * nz < 0.25) return
+    const overlap = CHAIR.bumpDist - d
+    c.x += nx * overlap
+    c.z += nz * overlap
+    const speed = Math.hypot(this.vel.x, this.vel.z)
+    // the bigger the hit, the harder the shove; side hits spin more
+    const side = nx * this.vel.z - nz * this.vel.x
+    this.chair.push(nx, nz, overlap * 6 + speed * 0.5, side * 3 + (Math.random() - 0.5) * 2)
+  }
+
+  // ---------------------------------------------------------------- chair
+
+  chairDistance() {
+    return Math.hypot(this.chair.position.x - this.pos.x, this.chair.position.z - this.pos.z)
+  }
+
+  /** Root position such that the given clip's hips (start/end) land on the seat */
+  seatRoot(clip: ClipKey, when: 'start' | 'end', out: THREE.Vector3) {
+    const h = this.avatar.hipsOf(clip, when)
+    const yaw = this.chair.yaw
+    const seat = this.chair.seatPoint(_a)
+    out.set(
+      seat.x - (Math.cos(yaw) * h.x + Math.sin(yaw) * h.z),
+      0,
+      seat.z - (-Math.sin(yaw) * h.x + Math.cos(yaw) * h.z),
+    )
+    return out
+  }
+
+  /** Where he stands to sit down on the chair (the clip's start spot) */
+  chairStandPoint(out: THREE.Vector3) {
+    return this.seatRoot('sitDown', 'start', out)
+  }
+
+  /**
+   * Is there room to stand `front` metres in front of the seat? If not (chair tucked
+   * under the desk), roll the chair straight back a bit. Returns true while it moves.
+   */
+  pullOutChair(dt: number, front: number) {
+    if (!this.desk) return false
+    const f = this.chair.forward(_fwd)
+    const seat = this.chair.seatPoint(_b)
+    const blocked = () => this.desk!.heightUnder(seat.x + f.x * front, seat.z + f.z * front, BODY_RADIUS) > STEP_UP
+    if (!blocked()) return false
+    const step = Math.min(dt * 1.1, 0.05)
+    this.chair.position.addScaledVector(f, -step)
+    this.chair.vel.set(0, 0)
+    return true
+  }
+
+  /** Seated at the desk: scoot the chair back in towards its tucked-in home */
+  scootIn(dt: number) {
+    const c = this.chair
+    if (c.position.distanceTo(c.home) > 0.7 || Math.abs(angleDiff(c.yaw, c.homeYaw)) > 0.5) return
+    _a.subVectors(c.home, c.position).setY(0)
+    const d = _a.length()
+    if (d < 0.005) return
+    c.position.addScaledVector(_a, Math.min(1, (dt * 0.35) / d))
+    c.turnTowards(c.homeYaw, 2, dt)
+  }
+
+  setSeatAnchor(w: number) {
+    this.seatW = w
+  }
+
+  /** Seated family: root and facing ride along with the chair */
+  followChair(clip: ClipKey) {
+    this.seatRoot(clip, 'start', this.pos)
+    this.yaw = this.chair.yaw
+    this.seatW = 1
+  }
+
+  atDesk() {
+    return this.chair.isHome(0.45) && Math.abs(angleDiff(this.chair.yaw, this.chair.homeYaw)) < 0.7
+  }
+
+  /** Steer the chair from the keys. Returns true while there is input. */
+  driveChair(dt: number) {
+    const dir = this.inputDir(_dir)
+    if (dir.lengthSq() === 0) return false
+    const sp = this.keys.shift ? CHAIR.rideFast : CHAIR.ride
+    this.chairDrive = new THREE.Vector2(dir.x * sp, dir.z * sp)
+    this.chair.turnTowards(Math.atan2(dir.x, dir.z), 5, dt)
+    return true
+  }
+
+  stopDriving() {
+    this.chairDrive = null
+  }
+
+  // ---------------------------------------------------------------- shelf
+
+  canGrabShelf() {
+    if (!this.desk || this.clock - this.hangReleasedAt < 0.6) return false
+    const s = this.desk.shelf
+    _a.subVectors(this.pos, s.grip)
+    const along = _a.x * s.along.x + _a.z * s.along.z
+    const out = _a.x * s.out.x + _a.z * s.out.z
+    const hands = this.pos.y + REACH
+    return (
+      Math.abs(along) < s.halfLength - 0.05 &&
+      out > -0.15 && out < 0.6 &&
+      hands > s.grip.y - 0.05 && hands < s.grip.y + 0.7 &&
+      this.pos.y < s.grip.y - 1.2
+    )
+  }
+
+  startHang() {
+    const s = this.desk!.shelf
+    _a.subVectors(this.pos, s.grip)
+    const along = THREE.MathUtils.clamp(_a.x * s.along.x + _a.z * s.along.z, -s.halfLength + 0.18, s.halfLength - 0.18)
+    this.hangGrip.copy(s.grip).addScaledVector(s.along, along).addScaledVector(s.out, 0.03)
+    this.hangGrip.y += 0.02
+  }
+
+  hangUpdate(dt: number) {
+    const s = this.desk!.shelf
+    this.turnTo(Math.atan2(-s.out.x, -s.out.z), dt * 2)
+    this.hangW = Math.min(1, this.t / 0.18)
+    // small decaying swing
+    const swing = Math.sin(this.t * 4.2) * 0.12 * Math.exp(-this.t * 1.2)
+    this.avatar.pivot.quaternion.setFromAxisAngle(_axis.set(1, 0, 0), swing)
+  }
+
+  releaseHang() {
+    const s = this.desk!.shelf
+    this.pos.copy(this.avatar.root.position)
+    this.vel.set(s.out.x * 0.8, 0, s.out.z * 0.8)
+    this.hangReleasedAt = this.clock
+  }
+
+  // ---------------------------------------------------------------- held / thrown
+
+  heldUpdate(dt: number) {
+    const a = 1 - Math.exp(-dt * 25)
+    _a.copy(this.pos)
+    this.pos.lerp(this.holdTarget, a)
+    const ground = supportAt(this.pos.x, this.pos.z, this.desk)
+    this.pos.y = Math.max(ground, this.pos.y)
+    this.pos.x = THREE.MathUtils.clamp(this.pos.x, this.bounds.minX + BODY_RADIUS, this.bounds.maxX - BODY_RADIUS)
+    this.pos.z = THREE.MathUtils.clamp(this.pos.z, this.bounds.minZ + BODY_RADIUS, this.bounds.maxZ - BODY_RADIUS)
+    if (dt > 0) {
+      _b.subVectors(this.pos, _a).divideScalar(dt)
+      this.vel.lerp(_b, 0.35)
+    }
+    this.yaw += angleDiff(Math.atan2(this.rig.camera.position.x - this.pos.x, this.rig.camera.position.z - this.pos.z), this.yaw) * a * 0.3
+    this.avatar.pivot.quaternion.setFromAxisAngle(_axis.set(0, 0, 1), Math.sin(this.clock * 9) * 0.08)
+  }
+
+  /** Let go of the mouse: drop softly or fly */
+  release() {
+    if (this.state !== 'held') return
+    const v = this.vel.length()
+    this.vel.clampLength(0, 9)
+    if (v < 1.2 && this.pos.y < 0.4) this.go('idle')
+    else this.go('thrown')
+  }
+
+  startTumble() {
+    _axis.set(this.vel.z, 0, -this.vel.x)
+    if (_axis.lengthSq() < 1e-4) _axis.set(1, 0, 0)
+    this.tumbleAxis.copy(_axis.normalize())
+    this.tumbleAngle = 0
+    this.tumbleSpeed = Math.min(14, Math.hypot(this.vel.x, this.vel.z) * 2.2 + 2)
+    this.resting = 0
+  }
+
+  /** Ballistic flight with bounces off the play-area edges, desk and floor. True when he has settled. */
+  thrownUpdate(dt: number) {
+    const b = this.bounds
+    this.vel.y -= GRAVITY * dt
+    const nx = this.pos.x + this.vel.x * dt
+    const nz = this.pos.z + this.vel.z * dt
+    const h = (x: number, z: number) => (this.desk ? this.desk.heightUnder(x, z, BODY_RADIUS) : 0)
+    if (h(nx, this.pos.z) > this.pos.y + 0.1) { this.vel.x *= -0.5; this.tumbleSpeed *= -0.7 } else this.pos.x = nx
+    if (h(this.pos.x, nz) > this.pos.y + 0.1) { this.vel.z *= -0.5; this.tumbleSpeed *= -0.7 } else this.pos.z = nz
+    this.pos.y += this.vel.y * dt
+    const r = BODY_RADIUS
+    if (this.pos.x < b.minX + r) { this.pos.x = b.minX + r; this.vel.x = Math.abs(this.vel.x) * 0.6; this.tumbleSpeed *= -0.7 }
+    if (this.pos.x > b.maxX - r) { this.pos.x = b.maxX - r; this.vel.x = -Math.abs(this.vel.x) * 0.6; this.tumbleSpeed *= -0.7 }
+    if (this.pos.z < b.minZ + r) { this.pos.z = b.minZ + r; this.vel.z = Math.abs(this.vel.z) * 0.6 }
+    if (this.pos.z > b.maxZ - r) { this.pos.z = b.maxZ - r; this.vel.z = -Math.abs(this.vel.z) * 0.6 }
+    if (this.pos.y > b.ceiling) { this.pos.y = b.ceiling; this.vel.y = -Math.abs(this.vel.y) * 0.5 }
+    const ground = supportAt(this.pos.x, this.pos.z, this.desk)
+    let onGround = false
+    if (this.pos.y <= ground) {
+      this.pos.y = ground
+      if (this.vel.y < -2.5) {
+        this.vel.y = -this.vel.y * 0.42
+        this.vel.x *= 0.7
+        this.vel.z *= 0.7
+      } else {
+        this.vel.y = 0
+        onGround = true
+        const f = Math.exp(-dt * 6)
+        this.vel.x *= f
+        this.vel.z *= f
+      }
+    }
+    // Tumble in the air, then roll back upright to the nearest full turn
+    if (!onGround) {
+      this.tumbleAngle += this.tumbleSpeed * dt
+      this.tumbleSpeed *= Math.exp(-dt * 0.6)
+    } else {
+      const k = Math.round(this.tumbleAngle / (Math.PI * 2)) * Math.PI * 2
+      this.tumbleAngle += (k - this.tumbleAngle) * (1 - Math.exp(-dt * 7))
+      this.resting += dt
+    }
+    this.avatar.pivot.quaternion.setFromAxisAngle(this.localAxis(), this.tumbleAngle)
+    const upright = Math.abs(this.tumbleAngle - Math.round(this.tumbleAngle / (Math.PI * 2)) * Math.PI * 2) < 0.05
+    return onGround && upright && this.resting > 0.5 && Math.hypot(this.vel.x, this.vel.z) < 0.25 && this.t > this.avatar.duration('fall') * 0.6
+  }
+
+  /** Tumble axis expressed in the root's local frame (root is yawed) */
+  private localAxis() {
+    return _axis.copy(this.tumbleAxis).applyAxisAngle(_b.set(0, 1, 0), -this.yaw)
+  }
+
+  // ---------------------------------------------------------------- procedural layers
+
+  private applyLayers(dt: number) {
+    const av = this.avatar
+    const root = av.root
+
+    // 3. legs paddle while the chair rolls (additive on top of the sit clip)
+    if (this.state === 'ridingChair' || (this.state === 'seated' && this.chair.vel.length() > 0.1)) {
+      const sp = this.chair.vel.length()
+      const amt = Math.min(sp / CHAIR.ride, 1)
+      this.paddlePhase += dt * (5 + sp * 4)
+      root.updateMatrixWorld(true)
+      _right.set(Math.cos(this.yaw), 0, -Math.sin(this.yaw))
+      for (const [side, off] of [['Left', 0], ['Right', Math.PI]] as const) {
+        const s = Math.sin(this.paddlePhase + off)
+        av.rotateBoneWorld(`${side}UpLeg`, _q.setFromAxisAngle(_right, -s * 0.38 * amt))
+        av.rotateBoneWorld(`${side}Leg`, _q.setFromAxisAngle(_right, Math.max(0, s) * 0.55 * amt))
+      }
+    }
+
+    // 4. hanging: arms up, hands on the shelf, knees tucked a bit
+    if (this.state === 'hanging') {
+      av.armsUp(this.hangW)
+      root.updateMatrixWorld(true)
+      av.boneWorld('LeftHand', _a)
+      av.boneWorld('RightHand', _b)
+      _a.add(_b).multiplyScalar(0.5)
+      const k = this.hangW
+      root.position.x += (this.hangGrip.x - _a.x) * k
+      root.position.y += (this.hangGrip.y - _a.y) * k
+      root.position.z += (this.hangGrip.z - _a.z) * k
+      this.pos.copy(root.position)
+    }
+
+    // 1. seat anchor: hips x/z onto the seat point
+    const seatW = STATES[this.state].seated ? this.seatW : 0
+    if (seatW > 0.001) {
+      root.updateMatrixWorld(true)
+      av.boneWorld('Hips', _h)
+      const seat = this.chair.seatPoint(_a)
+      root.position.x += (seat.x - _h.x) * seatW
+      root.position.z += (seat.z - _h.z) * seatW
+    }
+
+    // 2. settle: keep the hips where they were while leaving the seat
+    if (this.settleW > 0.001) {
+      root.updateMatrixWorld(true)
+      av.boneWorld('Hips', _h)
+      root.position.x += (this.settle.x - _h.x) * this.settleW
+      root.position.z += (this.settle.z - _h.z) * this.settleW
+      this.settleW = Math.max(0, this.settleW - dt / 0.35)
+    }
+    root.updateMatrixWorld(true)
+  }
+
+  // ---------------------------------------------------------------- UI helpers
+
+  nearChair() {
+    return this.chairDistance() < CHAIR.sitReach
+  }
+
+  nearDesk() {
+    return !!this.desk && this.desk.near(this.pos, 0.6)
+  }
+
+  nearShelf() {
+    if (!this.desk) return false
+    const s = this.desk.shelf
+    _a.subVectors(this.pos, s.grip)
+    const along = _a.x * s.along.x + _a.z * s.along.z
+    const out = _a.x * s.out.x + _a.z * s.out.z
+    return Math.abs(along) < s.halfLength + 0.2 && out > -0.2 && out < 0.9
+  }
+
+  /**
+   * Page-scroll intent: +1 = walking/riding down against the front edge,
+   * -1 = moving up (the mount only scrolls up while the scene is partly above the fold).
+   */
+  scrollIntent() {
+    if (!['walk', 'run', 'sneak', 'ridingChair'].includes(this.state)) return 0
+    const { y } = this.keys.axis()
+    if (y < 0) return -1
+    if (y === 0) return 0
+    const p = STATES[this.state].seated ? this.chair.position : this.pos
+    const r = STATES[this.state].seated ? CHAIR_RADIUS : BODY_RADIUS
+    return this.bounds.maxZ - r - p.z < 0.25 ? 1 : 0
+  }
+}

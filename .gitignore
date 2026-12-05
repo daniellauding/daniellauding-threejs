@@ -22,3 +22,6 @@ dist-ssr
 *.njsproj
 *.sln
 *.sw?
+
+# Test scene screenshots (scripts/me-test.mjs)
+test-output

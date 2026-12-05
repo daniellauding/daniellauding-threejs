@@ -87,7 +87,7 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   }
   if (getComputedStyle(container).position === 'static') container.style.position = 'relative'
   if (!container.hasAttribute('tabindex')) container.tabIndex = 0
-  container.style.outline = 'none'
+  container.classList.add('me-root')
   if (opts.background) container.style.background = opts.background
 
   const canvas = document.createElement('canvas')
@@ -197,7 +197,7 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   let paused = false
   const frame = (dt: number) => {
     me.update(dt)
-    desk.tick(me.clock)
+    if (!reduced) desk.tick(me.clock)
     rig.update(dt, me.pos)
     hints?.update(me)
     scrollStep(dt)
@@ -215,7 +215,7 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   render()
   loop()
 
-  if (opts.greet !== false) {
+  if (opts.greet !== false && !reduced) {
     window.setTimeout(() => {
       if (me.state === 'idle' && me.lastInput < 0) me.go('wave')
     }, 900)

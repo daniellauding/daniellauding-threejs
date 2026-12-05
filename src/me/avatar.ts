@@ -38,7 +38,7 @@ const _zero = new THREE.Vector3()
  *
  * play() fades out EVERY other action that still has weight, not only the
  * "current" one – otherwise a LoopOnce/clamped clip can linger at weight 1
- * and bend everything that follows (the crooked back after standing up in v1).
+ * and bend everything that follows (e.g. a crooked back after standing up).
  */
 export class Avatar {
   readonly root = new THREE.Group()

@@ -79,4 +79,5 @@ export const HINT_CSS = `
 .me-hints{position:absolute;left:0;right:0;bottom:12px;display:flex;flex-wrap:wrap;justify-content:center;gap:4px 14px;padding:0 16px;
   font:12px/1.5 system-ui,-apple-system,sans-serif;color:inherit;opacity:.5;pointer-events:none;text-align:center;user-select:none}
 .me-hints kbd{font:inherit;font-weight:600}
+.me-root:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
 `

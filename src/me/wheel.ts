@@ -1,12 +1,13 @@
 import type { Me } from './me'
 import type { Lang } from './hints'
 
-type Emote = 'dance' | 'coffee' | 'wave' | 'lie' | 'sit' | 'lean' | 'sleep'
+type Emote = 'dance' | 'coffee' | 'wave' | 'look' | 'lie' | 'sit' | 'lean' | 'sleep'
 
 const ITEMS: [Emote, string, string, string][] = [
   ['dance', '💃', 'Dansa', 'Dance'],
   ['coffee', '☕', 'Kaffe', 'Coffee'],
   ['wave', '👋', 'Vinka', 'Wave'],
+  ['look', '👀', 'Titta hit', 'Look here'],
   ['lie', '🛌', 'Ligg ner', 'Lie down'],
   ['sit', '🪑', 'Sätt dig', 'Sit down'],
   ['lean', '😌', 'Luta dig bakåt', 'Lean back'],
@@ -50,7 +51,7 @@ export class EmoteWheel {
     const arc = !this.me.chairOn
     const r = arc ? 96 : 100
     // strip (sits at the bottom of the window): an arc above his head; otherwise a ring
-    const angle = (i: number) => (arc ? -Math.PI / 2 + (i - (n - 1) / 2) * 0.72 : -Math.PI / 2 + (i * Math.PI * 2) / n)
+    const angle = (i: number) => (arc ? -Math.PI / 2 + (i - (n - 1) / 2) * 0.58 : -Math.PI / 2 + (i * Math.PI * 2) / n)
     this.el.innerHTML =
       items
         .map(([, icon, sv, en], i) => {

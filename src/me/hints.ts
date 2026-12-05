@@ -10,7 +10,7 @@ export type HintStyle = 'keys' | 'touch'
 
 /** Touch: one quiet line per situation (gestures, not keys) */
 function touchHints(_m: Me): Hint[] {
-  return [['', 'två fingrar vrider och zoomar · håll på mig för fler', 'two fingers turn and zoom · hold me for more']]
+  return [['', 'vänster: gå · höger: titta · två fingrar: zoom', 'left: walk · right: look · two fingers: zoom']]
 }
 
 /** Only what works right now – changes with state and what he stands next to */
@@ -93,16 +93,29 @@ export const HINT_CSS = `
 .me-hints kbd{font:inherit;font-weight:600}
 .me-root:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
 .me-hints[hidden]{display:none}
-.me-root.me-has-bar .me-hints{bottom:74px}
-.me-bar{position:absolute;left:50%;bottom:12px;transform:translateX(-50%);z-index:3;display:flex;gap:4px;padding:5px;border-radius:999px;
-  background:color-mix(in oklab,var(--bg,#fff) 84%,transparent);backdrop-filter:blur(12px);
-  box-shadow:0 10px 24px -12px rgb(40 20 90 / .35),0 0 0 1px color-mix(in oklab,var(--ink,#2a2140) 6%,transparent);touch-action:none;user-select:none;-webkit-user-select:none}
-.me-bar[hidden]{display:none}
-.me-bar button{min-width:44px;height:44px;padding:0 12px;border:0;border-radius:999px;background:transparent;color:var(--ink,#2a2140);cursor:pointer;
-  font:600 14px/1 var(--body,system-ui,sans-serif);white-space:nowrap;touch-action:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent}
-.me-bar button:not(.me-bar-text){font-size:17px;padding:0}
-.me-bar button.on,.me-bar button:active{background:color-mix(in oklab,var(--ink,#2a2140) 10%,transparent)}
-.me-bar button:focus-visible{outline:2px solid currentColor;outline-offset:-2px}
+.me-root.me-has-bar .me-hints{top:12px;bottom:auto;padding:0 64px}
+.me-root.me-has-bar:not(.me-playing) .me-hints{display:none}
+.me-pad{position:absolute;inset:0;z-index:3;pointer-events:none;user-select:none;-webkit-user-select:none}
+.me-pad[hidden]{display:none}
+.me-pad button{pointer-events:auto;border:0;padding:0;cursor:pointer;color:var(--ink,#2a2140);touch-action:none;-webkit-touch-callout:none;-webkit-tap-highlight-color:transparent;
+  background:color-mix(in oklab,var(--bg,#fff) 86%,transparent);backdrop-filter:blur(12px);
+  box-shadow:0 10px 24px -12px rgb(40 20 90 / .35),0 0 0 1px color-mix(in oklab,var(--ink,#2a2140) 6%,transparent)}
+.me-pad button:focus-visible{outline:2px solid currentColor;outline-offset:2px}
+.me-pad button:active{transform:scale(.94)}
+.me-start{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);height:44px;padding:0 20px!important;border-radius:999px;font:600 14px/1 var(--body,system-ui,sans-serif);white-space:nowrap}
+.me-start:active{transform:translateX(-50%) scale(.96)!important}
+.me-done{position:absolute;right:12px;top:8px;height:36px;padding:0 14px!important;border-radius:999px;font:600 13px/1 var(--body,system-ui,sans-serif)}
+.me-root.me-playing .me-start,.me-root:not(.me-playing) .me-done,.me-root:not(.me-playing) .me-arc,.me-root:not(.me-playing) .me-stick{display:none}
+.me-arc button{position:absolute;width:54px;height:54px;border-radius:50%;font-size:22px;line-height:54px}
+.me-arc .me-b-hop{right:76px;bottom:24px}
+.me-arc .me-b-sit{right:20px;bottom:76px}
+.me-arc .me-b-emo{right:96px;bottom:92px}
+.me-arc .me-b-reset{right:20px;bottom:20px;width:40px;height:40px;line-height:40px;font-size:17px}
+.me-stick{position:absolute;left:76px;top:calc(100% - 84px);width:112px;height:112px;margin:-56px 0 0 -56px;border-radius:50%;pointer-events:none;
+  background:color-mix(in oklab,var(--ink,#2a2140) 7%,transparent);box-shadow:inset 0 0 0 1px color-mix(in oklab,var(--ink,#2a2140) 10%,transparent);opacity:.55;transition:opacity .2s}
+.me-stick.on{opacity:1}
+.me-knob{position:absolute;left:50%;top:50%;width:48px;height:48px;margin:-24px 0 0 -24px;border-radius:50%;
+  background:color-mix(in oklab,var(--bg,#fff) 92%,transparent);box-shadow:0 6px 16px -8px rgb(40 20 90 / .45),0 0 0 1px color-mix(in oklab,var(--ink,#2a2140) 8%,transparent)}
 .me-bubble{position:absolute;left:0;top:0;z-index:3;max-width:220px;margin-top:-12px;padding:8px 12px;border-radius:14px;pointer-events:none;
   font:500 14px/1.35 var(--body,system-ui,sans-serif);color:var(--ink,#2a2140);background:color-mix(in oklab,var(--bg,#fff) 94%,transparent);
   box-shadow:0 10px 24px -12px rgb(40 20 90 / .35),0 0 0 1px color-mix(in oklab,var(--ink,#2a2140) 6%,transparent)}

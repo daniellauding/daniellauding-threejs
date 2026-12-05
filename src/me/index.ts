@@ -12,13 +12,16 @@ import { HintBar, HINT_CSS, type Lang } from './hints'
 import { Me } from './me'
 import { BODY_RADIUS, type Bounds } from './physics'
 import type { StateName } from './states'
-import { StripTap, TouchControls, Wander, screenOf as screenOfCam } from './touch'
+import { StripTap, TouchControls, Wander, rayAt, screenOf as screenOfCam } from './touch'
 import { EmoteWheel } from './wheel'
 import { bytesOnlyImages } from './bytes-images'
-import { Bubble, ButtonBar, DragWalk } from './controls'
+import { Bubble, DragWalk, GamePad, StripSwipe } from './controls'
+import { lineFor } from './lines'
+import type { Activity } from './me'
 import * as TUNING from './tuning'
 
 export type { StateName } from './states'
+export type { Activity } from './me'
 export { Me } from './me'
 
 /**
@@ -35,7 +38,7 @@ export interface MeAssets {
   chair: ArrayBuffer
 }
 
-export type EmoteName = 'dance' | 'coffee' | 'sit' | 'lean' | 'sleep' | 'wave' | 'lie'
+export type EmoteName = 'dance' | 'coffee' | 'sit' | 'lean' | 'sleep' | 'wave' | 'lie' | 'look'
 
 export interface MountOptions {
   /** Folder with me.glb, desk.glb, chair.glb (default '/models/me/') */
@@ -65,6 +68,10 @@ export interface MountOptions {
   /** Expose a test/debug API on the handle */
   debug?: boolean
   onState?: (to: StateName, from: StateName) => void
+  /** What he does changed (typing, testing, sleeping, coffee …) + the case on his screen */
+  onActivity?: (activity: Activity, caseName: string) => void
+  /** Let him say a fitting line now and then while nobody steers (default false) */
+  chatter?: boolean
 }
 
 export interface MeHandle {
@@ -76,10 +83,19 @@ export interface MeHandle {
   emote(name: EmoteName): boolean
   /** Hop (or spin the chair while seated) */
   hop(): void
+  /** Walk to a spot across the scene: 0 = left edge of the view, 1 = right edge */
+  walkTo(xNorm: number): void
+  /** A step to the left (-1) or right (1) of the view */
+  step(dir: -1 | 1): void
   /** Open/close the emote wheel (T; long-press on him on touch) */
   toggleWheel(): void
-  /** Speech bubble; while it shows and nobody steers he stands still facing the camera */
+  /** Speech bubble; while it shows and nobody steers he stands still facing the camera.
+   *  Asleep he only says "Zzz…"; the bubble closes when what he does changes. */
   say(text: string, seconds?: number): void
+  /** What he is doing right now + the case on his screen */
+  activity(): { activity: Activity; caseName: string }
+  /** A line that matches what he is doing (null = he should stay quiet) */
+  line(): string | null
   destroy(): void
   /** Present when opts.debug */
   debug?: MeDebug
@@ -222,7 +238,8 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   const stripTap = new StripTap(canvas, me, camera)
   const wander = new Wander()
   const dragWalk = new DragWalk(canvas, me, rig)
-  const bar = new ButtonBar(container, me, rig, lang)
+  const pad = new GamePad(container, canvas, me, rig, lang)
+  const stripSwipe = new StripSwipe(container, me)
   const bubble = new Bubble(container)
   me.faceCamera = () => {
     if (mode === 'strip') return 0
@@ -242,6 +259,8 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   }
   const wheel = new EmoteWheel(me, lang, headPoint)
   touch.onLongPress = () => wheel.toggle()
+  pad.onEmotes = () => wheel.toggle()
+  pad.onTap = (x, y) => touch.tap(x, y)
   stripTap.onLongPress = () => wheel.toggle()
   keys.onPress((code) => {
     if (code === 'KeyT') return wheel.toggle()
@@ -285,8 +304,8 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     const dist = THREE.MathUtils.clamp(Math.max(1.85 / Math.tan(hf / 2), 1.25 / Math.tan(vf / 2)), 5, 16)
     rig.setHome({ yaw: 0.12, pitch: 0.26, distance: dist, target: new THREE.Vector3(0.5, 1.12, -0.3) })
     // pinch never makes the corner tiny or fills the screen with his face
-    touch.minDist = dist * 0.6
-    touch.maxDist = dist * 1.3
+    pad.minDist = touch.minDist = dist * 0.6
+    pad.maxDist = touch.maxDist = dist * 1.3
   }
 
   // ---- size / visibility
@@ -320,15 +339,17 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     }
     grab.enabled = next === 'hero'
     dragWalk.enabled = next === 'hero'
-    touch.enabled = next === 'mobile'
-    bar.el.hidden = next !== 'mobile'
+    // mobile: the game pad owns the scene's touches (taps, stick, look, pinch)
+    touch.enabled = false
+    pad.setEnabled(next === 'mobile')
+    stripSwipe.enabled = strip
     container.classList.toggle('me-has-bar', next === 'mobile')
     me.pad = null
     stripTap.enabled = strip
     wander.enabled = strip && opts.wander !== false && !reduced
     wheel.close()
     const cs = canvas.style
-    cs.touchAction = next === 'hero' ? 'none' : 'pan-y'
+    if (next !== 'mobile') cs.touchAction = next === 'hero' ? 'none' : 'pan-y'
     cs.pointerEvents = strip ? 'none' : ''
     cs.top = strip ? `${-headroom}px` : '0'
     cs.height = strip ? `calc(100% + ${headroom}px)` : '100%'
@@ -363,7 +384,10 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   const io = new IntersectionObserver((es) => {
     onScreen = es[0].isIntersecting
     keys.visible = onScreen
-    if (!onScreen) keys.clear()
+    if (!onScreen) {
+      keys.clear()
+      pad.setActive(false) // scrolled away: the page gets its touches back
+    }
   })
   io.observe(container)
 
@@ -417,11 +441,52 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     me.steer = null
   }
 
+  // ---- what he does → the monitor, the speech bubble, the page
+  let activity: Activity = me.activity()
+  let bubbleFor: Activity | null = null
+  let nextChat = 6
+  const screen = desk.screen
+  const say = (text: string, seconds = Math.min(6, 1.6 + text.length * 0.06)) => {
+    if (activity === 'sleeping') text = 'Zzz…'
+    bubble.show(text, me.clock, seconds)
+    bubbleFor = activity
+    if (activity !== 'sleeping' && !me.seatedNow) me.talkUntil = me.clock + seconds
+    me.steer = null
+  }
+  const activityStep = (dt: number) => {
+    const a = me.activity()
+    if (a !== activity) {
+      activity = a
+      // a line about typing must not stay up once he falls asleep (and so on)
+      if (bubbleFor && bubbleFor !== a && !bubble.el.hidden) {
+        bubble.el.hidden = true
+        me.talkUntil = -1
+      }
+      opts.onActivity?.(a, screen?.caseName ?? '')
+    }
+    if (screen) {
+      if (a === 'typing') {
+        screen.setScene('editor')
+        screen.type(dt * 40 * me.typing.w)
+      } else if (a === 'testing') screen.setScene('prototype')
+      else if (!me.seatedNow || a === 'sleeping') screen.setScene('saver')
+    }
+    if (opts.chatter && !reduced && me.clock > nextChat && bubble.el.hidden && !me.steering() && !me.steer) {
+      nextChat = me.clock + 9 + Math.random() * 7
+      const l = lineFor(a, lang, screen?.caseName ?? '')
+      if (l) say(l)
+    }
+  }
+
   const frame = (dt: number) => {
     wander.update(me, bounds.minX + 0.4, bounds.maxX - 0.4)
     before.copy(me.pos)
+    // the head turns to the viewer: the orbit camera, or straight out of the strip
+    if (mode === 'strip') me.lookTarget.set(me.pos.x, 1.4, 20)
+    else me.lookTarget.copy(rig.camera.position)
     me.update(dt)
     keepInFrame()
+    activityStep(dt)
     if (!reduced && mode !== 'strip') desk.tick(me.clock)
     rig.update(dt, me.pos)
     // the shadow camera only covers ±5 m: in the long strip it walks along with him
@@ -429,7 +494,7 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     else sun.target.position.set(0, 0, 0)
     sun.position.copy(sun.target.position).add(SUN_OFFSET)
     hints?.update(me)
-    if (!bar.el.hidden) bar.update()
+    if (pad.enabled) pad.update()
     if (!bubble.el.hidden) {
       const r = container.getBoundingClientRect()
       const p = me.avatar.root.position
@@ -467,12 +532,35 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     },
     emote: (name) => me.emote(name),
     hop: () => me.hop(),
-    toggleWheel: () => wheel.toggle(),
-    say(text, seconds = Math.min(6, 1.6 + text.length * 0.06)) {
-      bubble.show(text, me.clock, seconds)
-      me.talkUntil = me.clock + seconds
-      me.steer = null
+    walkTo(xNorm) {
+      if (!me.grounded) return
+      const t = THREE.MathUtils.clamp(xNorm, 0, 1)
+      if (mode === 'strip') {
+        me.steer = new THREE.Vector3(bounds.minX + 0.4 + t * (bounds.maxX - bounds.minX - 0.8), 0, 0)
+      } else {
+        // the floor point under that spot of the view, at his depth on screen
+        const r = canvas.getBoundingClientRect()
+        const [, fy] = screenOfCam(camera(), r, me.pos.x, 0, me.pos.z)
+        const ray = rayAt(camera(), r, r.left + t * r.width, fy)
+        const hit = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3())
+        if (!hit) return
+        me.steer = hit
+      }
+      me.steerRun = me.pos.distanceTo(me.steer) > 2.5
     },
+    step(dir) {
+      if (!me.grounded) return
+      const f = new THREE.Vector3()
+      const r = new THREE.Vector3()
+      if (mode === 'strip') r.set(1, 0, 0)
+      else rig.floorBasis(f, r)
+      me.steer = me.pos.clone().addScaledVector(r, dir * (mode === 'strip' ? 1.5 : 0.9))
+      me.steerRun = false
+    },
+    toggleWheel: () => wheel.toggle(),
+    say,
+    activity: () => ({ activity, caseName: screen?.caseName ?? '' }),
+    line: () => lineFor(activity, lang, screen?.caseName ?? ''),
     destroy() {
       cancelAnimationFrame(raf)
       timer.dispose()
@@ -483,7 +571,8 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
       grab.dispose()
       touch.dispose()
       dragWalk.dispose()
-      bar.dispose()
+      pad.dispose()
+      stripSwipe.dispose()
       bubble.dispose()
       stripTap.dispose()
       wheel.dispose()

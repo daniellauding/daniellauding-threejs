@@ -7,8 +7,8 @@ import type { Keys } from './input'
 import type { OrbitRig } from './camera'
 import { BODY_RADIUS, GRAVITY, moveBody, STEP_UP, supportAt, type Bounds } from './physics'
 import { ALLOWED, STATES, WAVE_TIME, type EnterArgs, type StateName } from './states'
-import { CHAIR, CLIP_SPEED, JUMP_VELOCITY, MAX_TURN, SEAT, SPEED, TURN_RATE } from './tuning'
-import { limitArms, recline, sinkIntoSeat, Typing, waveArm } from './body'
+import { CHAIR, CLIP_SPEED, JUMP_VELOCITY, MAX_TURN, MUG, SEAT, SPEED, STAND_TALL_AFTER, TURN_RATE } from './tuning'
+import { handRaise, handToMouth, limitArms, lookAt, makeMug, recline, sinkIntoSeat, standTall, Typing, waveArm } from './body'
 import type { ClipKey } from './clips'
 
 type Loco = 'idle' | 'walk' | 'run' | 'duck' | 'sneak'
@@ -21,6 +21,9 @@ const _right = new THREE.Vector3()
 const _dir = new THREE.Vector3()
 const _q = new THREE.Quaternion()
 const _axis = new THREE.Vector3()
+const _q2 = new THREE.Quaternion()
+
+export type Activity = 'typing' | 'testing' | 'sitting' | 'thinking' | 'sleeping' | 'resting' | 'coffee' | 'dancing' | 'walking' | 'playing' | 'idle'
 
 /** Arms-up reach from the feet to the grip, metres (measured on the rig ≈ 2.15) */
 const REACH = 2.1
@@ -73,6 +76,13 @@ export class Me {
   readonly typing = new Typing()
   private waveW = 0
   private reclineW = 0
+  private tallW = 0
+  private lookW = 0
+  /** "Look here" emote: stands tall facing the camera until this clock time */
+  lookUntil = -1
+  /** World point the head turns to (the camera; set by the mount) */
+  readonly lookTarget = new THREE.Vector3(0, 1.5, 10)
+  readonly mug = makeMug()
 
   private seatW = 0
   private settle = new THREE.Vector3()
@@ -105,6 +115,8 @@ export class Me {
     this.bounds = bounds
     avatar.sampleHips()
     avatar.play('idle', { fade: 0 })
+    this.mug.visible = false
+    avatar.root.add(this.mug)
     keys.onPress((code) => this.onKey(code))
   }
 
@@ -144,6 +156,27 @@ export class Me {
     this.vel.z = 0
   }
 
+  /** Idle with nobody steering for a moment → stand tall, face the camera */
+  standingStill() {
+    return this.state === 'idle' && this.t > STAND_TALL_AFTER && this.clock - this.lastInput > STAND_TALL_AFTER && !this.steer && !this.steering()
+  }
+
+  /** What he is doing, for speech lines and the screen */
+  activity(): Activity {
+    switch (this.state) {
+      case 'sleeping': return 'sleeping'
+      case 'lying': return 'resting'
+      case 'drinking': case 'sipping': return 'coffee'
+      case 'dance': return 'dancing'
+      case 'leaningBack': return 'thinking'
+      case 'walk': case 'run': case 'sneak': case 'walkToChair': return 'walking'
+      case 'jump': case 'held': case 'thrown': case 'hanging': return 'playing'
+    }
+    if (this.state === 'seated' && this.typing.w > 0.5) return this.typing.onMouse ? 'testing' : 'typing'
+    if (this.seatedNow) return 'sitting'
+    return 'idle'
+  }
+
   /** Any steering input right now (keys, drag, on-screen buttons) */
   steering() {
     const a = this.axis()
@@ -161,12 +194,14 @@ export class Me {
       if (this.state !== 'sittingDown' && this.state !== 'standingUp') this.chair.spin += CHAIR.spinImpulse
       return
     }
+    // lying: the hop button (or a tap on him) gets him up first
+    if (this.state === 'lying') return void this.go('idle')
     if (!this.grounded) return
     this.go('jump', { impulse: this.jumpV })
   }
 
   /** Emote wheel / shortcuts. Returns false when it can't happen here. */
-  emote(name: 'dance' | 'coffee' | 'sit' | 'lean' | 'sleep' | 'wave' | 'lie'): boolean {
+  emote(name: 'dance' | 'coffee' | 'sit' | 'lean' | 'sleep' | 'wave' | 'lie' | 'look'): boolean {
     this.lastInput = this.clock
     const seated = this.seatedNow
     switch (name) {
@@ -175,6 +210,11 @@ export class Me {
         return this.go(this.state === 'dance' ? 'idle' : 'dance')
       case 'wave':
         return !seated && this.go('wave')
+      case 'look':
+        if (seated || !this.grounded) return false
+        this.lookUntil = this.clock + 5
+        this.steer = null
+        return this.state === 'idle' || this.go('idle')
       case 'lie':
         if (seated) return false
         return this.state === 'lying' ? this.go('idle') : this.grounded && this.go('lying')
@@ -324,9 +364,9 @@ export class Me {
     this.vel.z += (dir.z * speed - this.vel.z) * a
     if (!moving && this.vel.lengthSq() < 0.0004) this.vel.set(0, 0, 0)
     if (moving) this.turnTo(Math.atan2(dir.x, dir.z), dt)
-    // talking, or (strip) standing still: turn to face the viewer
-    else if (talking && this.state === 'idle') this.turnTo(this.faceCamera(), dt * 0.8)
-    else if (this.lane && this.t > 0.6 && this.state === 'idle') this.turnTo(this.faceCamera(), dt * 0.35)
+    // talking, "look here", or standing still a while: turn to face the viewer
+    else if (this.state === 'idle' && (talking || this.clock < this.lookUntil)) this.turnTo(this.faceCamera(), dt * 0.8)
+    else if (this.state === 'idle' && this.standingStill()) this.turnTo(this.faceCamera(), dt * 0.35)
     if (dt > 0) {
       const ground = moveBody(this.pos, this.vel.x * dt, this.vel.z * dt, this.desk, this.bounds)
       if (ground < this.pos.y - 0.05) return 'fall'
@@ -700,6 +740,29 @@ export class Me {
       }
     }
 
+    // stand tall + look into the camera when still
+    const still = this.state === 'idle' && (this.standingStill() || this.clock < this.lookUntil || this.clock < this.talkUntil)
+    this.tallW += ((still ? 1 : 0) - this.tallW) * (1 - Math.exp(-dt * (still ? 2.5 : 8)))
+    const looking = still || (this.state === 'wave' && this.t > 0.2)
+    this.lookW += ((looking ? 1 : 0) - this.lookW) * (1 - Math.exp(-dt * 3))
+    if (this.state !== 'idle') this.tallW = Math.min(this.tallW, this.state === 'wave' ? 1 : 0)
+    if (this.tallW > 0.002) {
+      root.updateMatrixWorld(true)
+      standTall(av, this.tallW)
+    }
+    if (this.lookW > 0.002 && !this.seatedNow) {
+      root.updateMatrixWorld(true)
+      lookAt(av, this.lookTarget, this.lookW)
+    }
+
+    // drinking: hand to the mouth with the elbow down (the clips lift it over the head)
+    if (this.state === 'drinking' || this.state === 'sipping') {
+      const side = this.state === 'drinking' ? 'Left' : 'Right'
+      root.updateMatrixWorld(true)
+      const w = THREE.MathUtils.smoothstep(handRaise(av, side), 0, 1)
+      handToMouth(av, side, w)
+    }
+
     // 8. typing at the desk
     const typing = this.state === 'seated' && this.t > 0.5 && this.atDesk() && !!this.desk
     this.typing.update(dt, typing, this.clock)
@@ -717,6 +780,48 @@ export class Me {
       this.settleW = Math.max(0, this.settleW - dt / 0.35)
     }
     root.updateMatrixWorld(true)
+    this.placeMug()
+  }
+
+  /**
+   * Mug in the drinking hand while a drink clip plays (Stand_and_Drink uses the
+   * left hand, Sit_and_Drink the right). Placed in world space, not in the bone's
+   * own axes: just past the wrist along the forearm, upright, handle towards the
+   * wrist, tipped towards the mouth as the hand comes up.
+   */
+  private placeMug() {
+    const show = this.state === 'drinking' || this.state === 'sipping'
+    this.mug.visible = show
+    if (!show) return
+    const side = this.state === 'drinking' ? 'Left' : 'Right'
+    const av = this.avatar
+    const hand = av.bones[`${side}Hand`]
+    const fore = av.bones[`${side}ForeArm`]
+    const head = av.bones.Head
+    if (!hand || !fore || !head) return
+    hand.getWorldPosition(_a)
+    fore.getWorldPosition(_b)
+    _dir.subVectors(_a, _b).normalize()
+    const pos = _a.clone().addScaledVector(_dir, MUG.reach)
+    pos.y += MUG.lift
+    // tip towards the mouth when the hand is up near the face
+    head.getWorldPosition(_b)
+    const mouth = _b.clone()
+    mouth.y += MUG.mouthUp
+    const near = THREE.MathUtils.clamp(1 - (mouth.distanceTo(pos) - 0.12) / 0.25, 0, 1)
+    const up = _axis.set(0, 1, 0).lerp(_b.subVectors(mouth, pos).normalize(), near * MUG.tip).normalize()
+    // handle (+x) towards the wrist, across the mug's axis
+    const xAxis = _right.subVectors(_a, pos)
+    xAxis.addScaledVector(up, -xAxis.dot(up))
+    if (xAxis.lengthSq() < 1e-6) xAxis.set(1, 0, 0)
+    xAxis.normalize()
+    const zAxis = _fwd.crossVectors(xAxis, up)
+    const m = new THREE.Matrix4().makeBasis(xAxis, up, zAxis)
+    _q.setFromRotationMatrix(m)
+    av.root.updateMatrixWorld(true)
+    this.mug.position.copy(av.root.worldToLocal(pos))
+    av.root.getWorldQuaternion(_q2).invert()
+    this.mug.quaternion.copy(_q2.multiply(_q))
   }
 
   // ---------------------------------------------------------------- UI helpers

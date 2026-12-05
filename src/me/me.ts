@@ -255,7 +255,9 @@ export class Me {
     const speed = Math.hypot(this.vel.x, this.vel.z)
     // the bigger the hit, the harder the shove; side hits spin more
     const side = nx * this.vel.z - nz * this.vel.x
-    this.chair.push(nx, nz, overlap * 6 + speed * 0.5, side * 3 + (Math.random() - 0.5) * 2)
+    // always some spin; a glancing hit spins it more and decides the direction
+    const dirSign = Math.sign(side) || (Math.random() < 0.5 ? -1 : 1)
+    this.chair.push(nx, nz, overlap * 6 + speed * 0.5, dirSign * Math.max(Math.abs(side) * 3, 1.5 + speed))
   }
 
   // ---------------------------------------------------------------- chair

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { Me } from './me'
-import { CHAIR, CLIP_RATE, JUMP_VELOCITY, SPEED } from './tuning'
+import { CHAIR, CLIP_RATE, SPEED } from './tuning'
 import { angleDiff } from './chair'
 
 /**
@@ -13,29 +13,32 @@ export type StateName =
   | 'jump' | 'hanging'
   | 'walkToChair' | 'sittingDown' | 'seated' | 'ridingChair' | 'leaningBack' | 'sleeping' | 'standingUp'
   | 'held' | 'thrown'
-  | 'dance' | 'wave'
+  | 'dance' | 'wave' | 'drinking' | 'sipping'
 
 const LOCO: StateName[] = ['idle', 'walk', 'run', 'duck', 'sneak']
+const GROUND_TO: StateName[] = [...LOCO, 'jump', 'walkToChair', 'sittingDown', 'held', 'dance', 'wave', 'drinking']
 
 export const ALLOWED: Record<StateName, StateName[]> = {
-  idle: [...LOCO, 'jump', 'walkToChair', 'sittingDown', 'held', 'dance', 'wave'],
-  walk: [...LOCO, 'jump', 'walkToChair', 'sittingDown', 'held', 'dance', 'wave'],
-  run: [...LOCO, 'jump', 'walkToChair', 'sittingDown', 'held', 'dance', 'wave'],
-  duck: [...LOCO, 'jump', 'walkToChair', 'sittingDown', 'held', 'dance', 'wave'],
-  sneak: [...LOCO, 'jump', 'walkToChair', 'sittingDown', 'held', 'dance', 'wave'],
+  idle: GROUND_TO,
+  walk: GROUND_TO,
+  run: GROUND_TO,
+  duck: GROUND_TO,
+  sneak: GROUND_TO,
   jump: [...LOCO, 'hanging', 'held'],
   hanging: ['jump', 'held'],
   walkToChair: [...LOCO, 'jump', 'sittingDown', 'held'],
   sittingDown: ['seated', 'standingUp', 'held'],
-  seated: ['ridingChair', 'leaningBack', 'sleeping', 'standingUp', 'held'],
-  ridingChair: ['seated', 'leaningBack', 'standingUp', 'held'],
-  leaningBack: ['seated', 'ridingChair', 'standingUp', 'held'],
+  seated: ['ridingChair', 'leaningBack', 'sleeping', 'standingUp', 'held', 'sipping'],
+  ridingChair: ['seated', 'leaningBack', 'standingUp', 'held', 'sipping'],
+  leaningBack: ['seated', 'ridingChair', 'standingUp', 'held', 'sipping'],
+  sipping: ['seated', 'ridingChair', 'leaningBack', 'sleeping', 'standingUp', 'held'],
   sleeping: ['seated', 'held'],
   standingUp: [...LOCO, 'jump', 'held'],
   held: ['thrown', 'idle', 'dance'],
   thrown: ['idle', 'held'],
-  dance: [...LOCO, 'jump', 'walkToChair', 'sittingDown', 'held', 'wave'],
-  wave: [...LOCO, 'jump', 'walkToChair', 'sittingDown', 'held', 'dance'],
+  dance: GROUND_TO.filter((s) => s !== 'dance'),
+  wave: GROUND_TO.filter((s) => s !== 'wave'),
+  drinking: GROUND_TO.filter((s) => s !== 'drinking'),
 }
 
 /** Parameters a transition may hand to the next state's enter() */
@@ -55,6 +58,8 @@ export interface StateDef {
 }
 
 const _v = new THREE.Vector3()
+/** Seconds a wave lasts */
+export const WAVE_TIME = 2.2
 /** Free floor needed in front of the seat to stand up / sit down (clip hips travel + body) */
 const STAND_ROOM = 0.62
 
@@ -75,10 +80,13 @@ function locoUpdate(self: StateName) {
 /** Keys shared by everything standing on the ground */
 function groundKeys(m: Me, code: string): StateName | void {
   if (code === 'Space') {
-    m.nextArgs = { impulse: JUMP_VELOCITY }
+    m.nextArgs = { impulse: m.jumpV }
     return 'jump'
   }
-  if (code === 'KeyE') return m.chairDistance() < CHAIR.sitReach ? 'sittingDown' : 'walkToChair'
+  if (code === 'KeyE' && m.chairOn) {
+    m.afterSit = null
+    return m.chairDistance() < CHAIR.sitReach ? 'sittingDown' : 'walkToChair'
+  }
   if (code === 'KeyH') return 'wave'
   if (code === 'KeyB') return 'dance'
 }
@@ -140,8 +148,9 @@ export const STATES: Record<StateName, StateDef> = {
   walkToChair: {
     enter: (m) => m.avatar.play('walk', { fade: 0.25 }),
     update(m, dt) {
-      const { x, y } = m.keys.axis()
+      const { x, y } = m.axis()
       if (x || y) {
+        m.afterSit = null
         const w = m.groundMove(dt)
         return w === 'fall' ? 'jump' : w
       }
@@ -181,6 +190,8 @@ export const STATES: Record<StateName, StateDef> = {
     seated: true,
     enter(m) {
       m.idleSince = m.clock
+      // at the desk: the upright 'work' clip, hands driven by the typing layer
+      // ('sit' idles hunched over the knees for most of its cycle)
       m.avatar.play(m.atDesk() ? 'work' : 'sit', { fade: 0.35 })
     },
     update(m, dt) {
@@ -188,7 +199,12 @@ export const STATES: Record<StateName, StateDef> = {
       m.followChair('sit')
       const want = m.atDesk() ? 'work' : 'sit'
       if (m.avatar.current !== want) m.avatar.play(want, { fade: 0.4 })
-      const { x, y } = m.keys.axis()
+      if (m.afterSit && m.t > 0.4) {
+        const next = m.afterSit
+        m.afterSit = null
+        if (next !== 'sleeping' || m.atDesk()) return next
+      }
+      const { x, y } = m.axis()
       if (x || y) return 'ridingChair'
       if (m.atDesk() && m.clock - m.idleSince > CHAIR.sleepAfter) return 'sleeping'
     },
@@ -219,10 +235,11 @@ export const STATES: Record<StateName, StateDef> = {
 
   leaningBack: {
     seated: true,
-    enter: (m) => m.avatar.play('lean', { fade: 0.4 }),
+    // upright clip + procedural recline (the Meshy lean clip puts the hands behind the head)
+    enter: (m) => m.avatar.play('work', { fade: 0.4 }),
     update(m) {
-      m.followChair('lean')
-      const { x, y } = m.keys.axis()
+      m.followChair('work')
+      const { x, y } = m.axis()
       if (x || y) return 'ridingChair'
     },
     key(m, code) {
@@ -290,13 +307,40 @@ export const STATES: Record<StateName, StateDef> = {
     key: (m, code) => (code === 'KeyB' ? 'idle' : groundKeys(m, code)),
   },
 
-  wave: {
-    enter: (m) => m.avatar.play('wave', { loop: false, fade: 0.3 }),
+  drinking: {
+    enter: (m) => m.avatar.play('drinkStand', { loop: false, fade: 0.3 }),
     update(m, dt) {
       const want = m.groundMove(dt)
       if (want === 'fall') return 'jump'
       if (want !== 'idle') return want
-      if (m.avatar.progress('wave') > 0.93) return 'idle'
+      if (m.avatar.progress('drinkStand') > 0.95) return 'idle'
+    },
+    key: groundKeys,
+  },
+
+  sipping: {
+    seated: true,
+    enter: (m) => m.avatar.play('drinkSit', { loop: false, fade: 0.35 }),
+    update(m) {
+      m.followChair('sit')
+      const { x, y } = m.axis()
+      if (x || y) return 'ridingChair'
+      if (m.avatar.progress('drinkSit') > 0.95) return 'seated'
+    },
+    key(m, code) {
+      if (code === 'Space') m.chair.spin += CHAIR.spinImpulse
+      if (code === 'KeyE') return 'standingUp'
+    },
+  },
+
+  wave: {
+    // idle + procedural arm (Big_Wave_Hello tilts the torso and stretches the hoodie)
+    enter: (m) => m.avatar.play('idle', { fade: 0.3 }),
+    update(m, dt) {
+      const want = m.groundMove(dt)
+      if (want === 'fall') return 'jump'
+      if (want !== 'idle') return want
+      if (m.t > WAVE_TIME) return 'idle'
     },
     key: groundKeys,
   },

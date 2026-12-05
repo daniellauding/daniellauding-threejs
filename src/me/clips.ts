@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 
-/** Logical clip keys → animation names inside me.glb (Meshy rig, 16 clips). */
+/** Logical clip keys → animation names inside me.glb (Meshy rig, 18 clips). */
 export const CLIP = {
   idle: 'Idle',
   walk: 'Casual_Walk',
@@ -18,6 +18,8 @@ export const CLIP = {
   sleep: 'Sleep_on_Desk',
   sitDown: 'Stand_to_Sit_Transition_M',
   standUp: 'Sit_to_Stand_Transition_M',
+  drinkSit: 'Sit_and_Drink',
+  drinkStand: 'Stand_and_Drink',
 } as const
 
 export type ClipKey = keyof typeof CLIP
@@ -26,7 +28,7 @@ export type ClipKey = keyof typeof CLIP
  * Clips whose Hips x/z and yaw are locked so only the controller moves/turns him.
  * Jumps also lose their vertical lift (physics does the height).
  */
-const IN_PLACE: ClipKey[] = ['idle', 'walk', 'run', 'sneak', 'duck', 'jump', 'jumpRun', 'wave', 'dance', 'fall']
+const IN_PLACE: ClipKey[] = ['idle', 'walk', 'run', 'sneak', 'duck', 'jump', 'jumpRun', 'wave', 'dance', 'fall', 'drinkStand']
 const NO_LIFT: ClipKey[] = ['jump', 'jumpRun']
 
 const _q = new THREE.Quaternion()
@@ -72,7 +74,7 @@ export function stripRootMotion(
   return clip
 }
 
-/** Pick the 16 named clips out of the GLB and prepare them (root motion off where needed). */
+/** Pick the named clips out of the GLB and prepare them (root motion off where needed). */
 export function prepareClips(all: THREE.AnimationClip[]): Partial<Record<ClipKey, THREE.AnimationClip>> {
   const out: Partial<Record<ClipKey, THREE.AnimationClip>> = {}
   // Shared x/z reference = Idle's first Hips key (walk/run/sneak start within ~1 cm of it)

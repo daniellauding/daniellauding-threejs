@@ -15,7 +15,7 @@ export interface PlayOpts {
   freeze?: boolean
 }
 
-type BoneName =
+export type BoneName =
   | 'Hips' | 'Spine' | 'Spine01' | 'Spine02' | 'neck' | 'Head'
   | 'LeftShoulder' | 'LeftArm' | 'LeftForeArm' | 'LeftHand'
   | 'RightShoulder' | 'RightArm' | 'RightForeArm' | 'RightHand'
@@ -48,6 +48,8 @@ export class Avatar {
   readonly actions = new Map<ClipKey, THREE.AnimationAction>()
   readonly bones: Partial<Record<BoneName, THREE.Bone>> = {}
   current: ClipKey | null = null
+  /** Local bone rotations of the bind pose (straight wrists etc.) */
+  readonly bindQ = new Map<THREE.Object3D, THREE.Quaternion>()
 
   constructor(gltf: GLTF) {
     this.model = gltf.scene
@@ -70,6 +72,15 @@ export class Avatar {
       }
       if ((o as THREE.Bone).isBone) this.bones[o.name as BoneName] = o as THREE.Bone
     })
+    // bind pose → local rotations, then back to whatever the file had
+    this.model.traverse((o) => {
+      const sk = (o as THREE.SkinnedMesh).isSkinnedMesh ? (o as THREE.SkinnedMesh).skeleton : null
+      if (!sk || this.bindQ.size) return
+      const saved = sk.bones.map((b) => b.quaternion.clone())
+      sk.pose()
+      for (const b of sk.bones) this.bindQ.set(b, b.quaternion.clone())
+      sk.bones.forEach((b, i) => b.quaternion.copy(saved[i]))
+    })
     // Pivot at belly height so a tumble rotates around the body, not the feet
     this.pivot.position.y = PIVOT_Y
     this.model.position.y -= PIVOT_Y
@@ -85,6 +96,10 @@ export class Avatar {
 
   /** Hips position (root-local, yaw 0) at the start/end of every clip */
   readonly hips = new Map<string, THREE.Vector3>()
+  /** Upper spine world rotation when standing upright (idle, frame 0, root at identity) */
+  readonly uprightSpine = new THREE.Quaternion()
+  /** Clavicle local rotations in the idle pose (shoulders down) */
+  readonly restShoulder = { Left: new THREE.Quaternion(), Right: new THREE.Quaternion() }
 
   /** Sample each clip's first/last frame once, before anything plays */
   sampleHips() {
@@ -101,8 +116,27 @@ export class Avatar {
         this.root.updateMatrixWorld(true)
         this.hips.set(`${key}:${when}`, hips.getWorldPosition(new THREE.Vector3()))
       }
+      if (key === 'idle') {
+        a.time = 0
+        this.mixer.update(0)
+        this.root.updateMatrixWorld(true)
+        this.bones.Spine?.getWorldQuaternion(this.uprightSpine)
+        if (this.bones.LeftShoulder) this.restShoulder.Left.copy(this.bones.LeftShoulder.quaternion)
+        if (this.bones.RightShoulder) this.restShoulder.Right.copy(this.bones.RightShoulder.quaternion)
+      }
       a.stop()
     }
+  }
+
+  /** Torso "up" in world space: how far the upper spine has turned from standing upright */
+  torsoUp(out: THREE.Vector3) {
+    const sp = this.bones.Spine
+    if (!sp) return out.set(0, 1, 0)
+    sp.getWorldQuaternion(_q)
+    // delta = current * inverse(upright rotated by the root's current yaw)
+    _q2.setFromAxisAngle(_up, this.root.rotation.y).multiply(this.uprightSpine).invert()
+    _q.multiply(_q2)
+    return out.set(0, 1, 0).applyQuaternion(_q)
   }
 
   hipsOf(key: ClipKey, when: 'start' | 'end' = 'start') {

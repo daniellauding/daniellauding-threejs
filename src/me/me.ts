@@ -57,6 +57,10 @@ export class Me {
   /** Walk here when no key is held (touch "go there", strip wander); cleared on arrival */
   steer: THREE.Vector3 | null = null
   steerRun = false
+  /** Called once when he reaches the walk target (e.g. hop up to the shelf) */
+  onArrive: (() => void) | null = null
+  /** Hop at the start of the next frame (safe from inside a state update) */
+  pendingHop = false
   /** Analog input from a drag or on-screen buttons: x right, y towards the viewer (screen), run */
   pad: { x: number; y: number; run: boolean } | null = null
   /** Talking (speech bubble) until this clock time: stands still facing the camera */
@@ -293,6 +297,10 @@ export class Me {
     this.clock += dt
     this.t += dt
     if (this.keys.anyDown()) this.lastInput = this.clock
+    if (this.pendingHop) {
+      this.pendingHop = false
+      this.hop()
+    }
     this.chairDrive = null
     const next = STATES[this.state].update(this, dt)
     if (next && next !== this.state) this.go(next)
@@ -347,8 +355,10 @@ export class Me {
     let run = this.keys.shift || (!!this.pad?.run && !this.keys.anyDown())
     let ease = 1
     const talking = this.clock < this.talkUntil
-    if (dir.lengthSq() > 0) this.steer = null
-    else if (talking) this.steer = null
+    if (dir.lengthSq() > 0) {
+      this.steer = null
+      this.onArrive = null
+    } else if (talking) this.steer = null
     else if (this.steer) {
       dir.set(this.steer.x - this.pos.x, 0, this.steer.z - this.pos.z)
       if (this.lane) dir.z = 0
@@ -356,6 +366,9 @@ export class Me {
       if (d < 0.08) {
         this.steer = null
         dir.set(0, 0, 0)
+        const f = this.onArrive
+        this.onArrive = null
+        f?.()
       } else {
         dir.divideScalar(d)
         run = this.steerRun && d > 0.7
@@ -735,12 +748,21 @@ export class Me {
       root.updateMatrixWorld(true)
       recline(av, this.reclineW)
     }
-    // seated away from the keyboard: hands rest on the thighs (no spine change)
+    // seated away from the keyboard, and while sitting down / standing up: hands on
+    // the thighs (the transition clips reach back for the seat – behind the chair back)
     const lap = (this.state === 'seated' || this.state === 'ridingChair') && this.typing.w < 0.5 && this.t > 0.3
-    this.lapW += ((lap ? 1 : 0) - this.lapW) * (1 - Math.exp(-dt * 4))
-    if (this.lapW > 0.002 && seatW > 0.001 && this.reclineW < 0.05) {
+    const transit = this.state === 'sittingDown' || this.state === 'standingUp'
+    this.lapW += ((lap || transit ? 1 : 0) - this.lapW) * (1 - Math.exp(-dt * (transit ? 8 : 4)))
+    if (this.lapW > 0.002 && (seatW > 0.001 || transit) && this.reclineW < 0.05) {
       root.updateMatrixWorld(true)
-      recline(av, this.lapW * (1 - this.typing.w), 0)
+      // sitting down: from the first moment; standing up: let go as he rises
+      const k = this.state === 'sittingDown' ? Math.min(1, this.t * 4) : this.state === 'standingUp' ? Math.max(0, 1 - this.avatar.progress('standUp') * 1.5) : 1
+      recline(av, this.lapW * (1 - this.typing.w) * k, 0)
+    }
+    // sipping: the free hand rests on the thigh
+    if (this.state === 'sipping' && seatW > 0.001) {
+      root.updateMatrixWorld(true)
+      recline(av, Math.min(1, this.t * 2), 0, ['Left'])
     }
 
     // lying: the clip ends propped ~20 cm up; settle the body onto the floor

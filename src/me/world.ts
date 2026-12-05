@@ -217,14 +217,17 @@ function rugTexture() {
   c.width = 256
   c.height = 192
   const g = c.getContext('2d')!
-  g.fillStyle = '#e6def7'
+  // a soft, nearly white rug with a blurred edge: no coloured plate on the floor
+  g.filter = 'blur(6px)'
+  g.fillStyle = '#efedf3'
   g.beginPath()
-  g.roundRect(8, 8, 240, 176, 60)
+  g.roundRect(14, 14, 228, 164, 56)
   g.fill()
-  g.strokeStyle = 'rgba(122,92,214,.25)'
-  g.lineWidth = 3
+  g.filter = 'none'
+  g.strokeStyle = 'rgba(60,50,90,.07)'
+  g.lineWidth = 2
   g.beginPath()
-  g.roundRect(22, 22, 212, 148, 48)
+  g.roundRect(26, 26, 204, 140, 44)
   g.stroke()
   const t = new THREE.CanvasTexture(c)
   t.colorSpace = THREE.SRGBColorSpace

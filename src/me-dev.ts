@@ -16,6 +16,7 @@ document.body.classList.add(mode)
 const page = q.has('page')
 if (page) {
   document.body.classList.add('page')
+  if (q.get('page') === 'full') document.body.classList.add('full')
   document.querySelector('.demo-hero')!.appendChild(document.getElementById('me')!)
 }
 
@@ -31,6 +32,7 @@ mountMe(document.getElementById('me')!, {
   lang: q.get('lang') === 'en' ? 'en' : 'sv',
   pushText: page ? [...document.querySelectorAll('.hero-text h1, .hero-text p')] : undefined,
   panEls: page ? [document.querySelector('.hero-text')!] : undefined,
+  frame: q.get('page') === 'full' ? { deskX: 0.78, startX: 0.62 } : undefined,
   onComputer: () => {
     document.body.dataset.computer = String(Number(document.body.dataset.computer ?? 0) + 1)
   },

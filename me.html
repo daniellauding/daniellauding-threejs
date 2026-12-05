@@ -28,6 +28,8 @@
       body.page #me { position: absolute; left: 28%; right: 0; top: 0; width: auto; height: 100vh;
         -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 92%, transparent); mask-image: linear-gradient(90deg, transparent, #000 12%, #000 92%, transparent); }
       body.page .after { display: block; }
+      /* page=full: the scene covers the whole hero, text on top (as on the portfolio) */
+      body.full #me { left: 0; -webkit-mask-image: none; mask-image: none; }
     </style>
   </head>
   <body>

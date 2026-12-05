@@ -184,7 +184,7 @@ export function waveArm(av: Avatar, w: number, t: number) {
  * Leaning back (replaces Sit_Hands_on_Head_Lean_Back – hands behind the head
  * lift the arms above the shoulders): spine reclines, hands rest on the thighs.
  */
-export function recline(av: Avatar, w: number, amount = 0.32) {
+export function recline(av: Avatar, w: number, amount = 0.32, sides: readonly ('Left' | 'Right')[] = ['Left', 'Right']) {
   if (w < 0.002) return
   basis(av)
   const low = av.bones.Spine02
@@ -197,6 +197,7 @@ export function recline(av: Avatar, w: number, amount = 0.32) {
   if (!hips) return
   hips.getWorldPosition(_a)
   for (const [s, side] of [['Left', -1], ['Right', 1]] as const) {
+    if (!sides.includes(s)) continue
     const up = av.bones[`${s}Arm`]
     const mid = av.bones[`${s}ForeArm`]
     const end = av.bones[`${s}Hand`]

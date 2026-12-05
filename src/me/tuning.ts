@@ -50,4 +50,4 @@ export const TYPING = {
 export const STAND_TALL_AFTER = 1.5
 
 /** Mug in the drinking hand: metres past the wrist along the forearm, lift, how far it tips to the mouth */
-export const MUG = { reach: 0.07, lift: -0.02, mouthUp: 0.06, tip: 0.8 }
+export const MUG = { reach: 0.05, lift: -0.02, mouthUp: 0.06, tip: 0.8 }

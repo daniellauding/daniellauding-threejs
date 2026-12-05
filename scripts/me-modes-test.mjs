@@ -312,6 +312,27 @@ async function open(query, viewport, touch = false) {
   check('side lying + 20 mouse moves → still side lying', (await metrics()).state === 'sideLying', (await metrics()).state)
   await ev(`me.go('idle'); d.step(1)`)
 
+  // right-click: the object's own menu; on empty floor the emote wheel
+  const seatXY = await ev('const s = me.chair.seatPoint(new d.three.Vector3()); return d.screenOf(s.x, s.y, s.z)')
+  await page.mouse.click(seatXY[0], seatXY[1], { button: 'right' })
+  const chairMenu = await page.evaluate(() => { const m = document.querySelector('.me-menu'); return m && !m.hidden ? [...m.querySelectorAll('button')].map((b) => b.textContent) : null })
+  check('right-click the chair → its menu (Sätt dig …)', !!chairMenu && chairMenu.includes('Sätt dig'), chairMenu)
+  await page.screenshot({ path: path.join(OUT, 'hero-6-chair-menu.png') })
+  await page.keyboard.press('Escape')
+  const mon = await ev('const T = d.three; const c = new T.Vector3(), n = new T.Vector3(); me.desk.monitor(c, n); return d.screenOf(c.x, c.y, c.z)')
+  await page.mouse.click(mon[0], mon[1], { button: 'right' })
+  const pcMenu = await page.evaluate(() => [...document.querySelectorAll('.me-menu button')].map((b) => b.textContent))
+  check('right-click the computer → close-up / open the computer', pcMenu.includes('Närbild på skärmen') && pcMenu.includes('Öppna datorn'), pcMenu)
+  await page.mouse.click(5, 5)
+  await page.mouse.click(1250, 830, { button: 'right' })
+  check('right-click empty floor → emote wheel', await page.evaluate(() => !document.querySelector('.me-wheel').hidden && document.querySelector('.me-menu').hidden))
+  await page.keyboard.press('Escape')
+
+  // the chair never ends up inside the desk or the wall
+  await ev(`d.chairHome(); d.step(0.2); const T = d.three; const g = me.desk.group; const p = new T.Vector3(0, 0, 0).applyMatrix4(g.matrixWorld); me.chair.position.set(p.x, 0, p.z); d.step(0.1)`)
+  const inDesk = await ev('return me.desk.heightUnder(me.chair.position.x, me.chair.position.z, 0.22) > 0.6')
+  check('chair pushed into the desk → back out at once', !inDesk, await ev('return me.chair.position.toArray()'))
+
   // the room from behind: facade fades in, the inside window parts stay (seen through the window)
   const c = await ev('return me.desk.group.position.toArray()')
   await ev(`d.view(-0.35 + Math.PI, 0.3, 4, [${c[0]}, 1.3, ${c[2]}]); d.step(0.5)`)

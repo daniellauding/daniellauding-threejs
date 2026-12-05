@@ -170,8 +170,13 @@ export class OrbitRig {
     }
   }
 
+  /** Horizontal shift of the picture in px (frames the scene left/right without changing the perspective) */
+  viewShift = 0
+
   resize(w: number, h: number) {
     this.camera.aspect = w / Math.max(h, 1)
+    if (this.viewShift) this.camera.setViewOffset(w, h, this.viewShift, 0, w, h)
+    else this.camera.clearViewOffset()
     this.camera.updateProjectionMatrix()
   }
 

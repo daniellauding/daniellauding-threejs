@@ -89,7 +89,10 @@ function groundKeys(m: Me, code: string): StateName | void {
   if (code === 'KeyE' && m.chairOn) {
     m.afterSit = null
     // near the desk: the chair rolls to its place at the desk, facing the screen
-    if (m.desk?.near(m.pos, 1.3) && !m.atDesk()) m.chair.homing = true
+    // (exactly home first: sitting down pulls it out for leg room and it scoots back in from there)
+    const c = m.chair
+    const off = Math.hypot(c.position.x - c.home.x, c.position.z - c.home.z) > 0.05 || Math.abs(angleDiff(c.yaw, c.homeYaw)) > 0.1
+    if (m.desk?.near(m.pos, 1.3) && off) c.homing = true
     return m.chairDistance() < CHAIR.sitReach && !m.chair.homing ? 'sittingDown' : 'walkToChair'
   }
   if (code === 'KeyH') return 'wave'

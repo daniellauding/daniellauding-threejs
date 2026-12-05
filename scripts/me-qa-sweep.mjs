@@ -37,6 +37,18 @@ async function open(query, viewport, touch = false) {
   return { page, ctx, ev, shot }
 }
 
+// ---------------------------------------------------------------- full-width hero with frame (as on the portfolio)
+{
+  const { ctx, ev, shot } = await open('page=full', { width: 1440, height: 900 })
+  await ev('d.step(1.5)')
+  await shot('full-start', 'Full-bredd hero 1440: start (frame deskX .78, startX .62)')
+  await ev(`d.press('ArrowLeft'); d.step(2.6); d.release('ArrowLeft'); d.step(0.3)`)
+  await shot('full-headline', 'Har gått in i rubriken: bokstäverna viker')
+  await ev(`d.press('Space'); d.step(0.05); d.release('Space'); d.step(0.25)`)
+  await shot('full-hop', 'Hopp vid rubriken')
+  await ctx.close()
+}
+
 // ---------------------------------------------------------------- desktop hero
 {
   const { page, ctx, ev, shot } = await open('page=1', { width: 1440, height: 900 })

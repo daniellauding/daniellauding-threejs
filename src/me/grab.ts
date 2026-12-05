@@ -16,6 +16,8 @@ const _n = new THREE.Vector3()
 export class Grab {
   private down: { x: number; y: number; id: number; t: number } | null = null
   private dragging = false
+  /** Off in the strip/mobile modes (touch drag means walk/turn there) */
+  enabled = true
   private plane = new THREE.Plane()
   private offset = new THREE.Vector3()
   private ndc = new THREE.Vector2()
@@ -54,12 +56,13 @@ export class Grab {
   }
 
   private onHover = (e: PointerEvent) => {
+    if (!this.enabled) return
     if (this.down || this.rig.orbiting) return
     this.el.style.cursor = this.hits(e) ? 'grab' : ''
   }
 
   private onDown = (e: PointerEvent) => {
-    if (e.button !== 0 || e.shiftKey || !this.hits(e)) return
+    if (!this.enabled || e.button !== 0 || e.shiftKey || !this.hits(e)) return
     this.down = { x: e.clientX, y: e.clientY, id: e.pointerId, t: performance.now() }
     this.dragging = false
     this.el.setPointerCapture?.(e.pointerId)

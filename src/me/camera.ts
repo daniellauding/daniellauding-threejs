@@ -93,6 +93,12 @@ export class OrbitRig {
     this.distT = this.home.distance
   }
 
+  /** New home view (mode change / resize); snaps there */
+  setHome(home: CameraHome) {
+    this.home = { ...home, target: home.target.clone() }
+    this.snap(home.yaw, home.pitch, home.distance, home.target)
+  }
+
   /** Jump straight to a view (tests/screenshots) */
   snap(yaw: number, pitch: number, distance: number, target?: THREE.Vector3) {
     this.yaw = this.yawT = yaw

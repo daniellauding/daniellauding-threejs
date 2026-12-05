@@ -288,6 +288,8 @@ export class Me {
     this.vel.z += (dir.z * speed - this.vel.z) * a
     if (!moving && this.vel.lengthSq() < 0.0004) this.vel.set(0, 0, 0)
     if (moving) this.turnTo(Math.atan2(dir.x, dir.z), dt)
+    // strip: standing still, he turns to face the viewer
+    else if (this.lane && this.t > 0.6 && this.state === 'idle') this.turnTo(0, dt * 0.35)
     if (dt > 0) {
       const ground = moveBody(this.pos, this.vel.x * dt, this.vel.z * dt, this.desk, this.bounds)
       if (ground < this.pos.y - 0.05) return 'fall'

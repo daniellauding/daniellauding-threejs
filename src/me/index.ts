@@ -5,24 +5,51 @@ import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
 import { Avatar } from './avatar'
 import { Chair } from './chair'
 import { DeskCorner } from './world'
-import { Keys, type KeyMode } from './input'
-import { OrbitRig } from './camera'
+import { Keys, STRIP_KEYS, type KeyMode } from './input'
+import { OrbitRig, type CameraHome } from './camera'
 import { Grab } from './grab'
 import { HintBar, HINT_CSS, type Lang } from './hints'
 import { Me } from './me'
-import type { Bounds } from './physics'
+import { BODY_RADIUS, type Bounds } from './physics'
 import type { StateName } from './states'
+import { StripTap, TouchControls, Wander, screenOf as screenOfCam } from './touch'
+import { EmoteWheel } from './wheel'
 import * as TUNING from './tuning'
 
 export type { StateName } from './states'
 export { Me } from './me'
 
+/**
+ * hero   – desk corner, chair, everything (keyboard + mouse)
+ * strip  – "desktop dancer": only him, transparent, strolls along the whole width
+ * mobile – the whole corner framed for a portrait phone, touch gestures
+ */
+export type SceneMode = 'hero' | 'strip' | 'mobile'
+
+/** GLB files as bytes, for pages that cannot fetch (single-file embeds) */
+export interface MeAssets {
+  me: ArrayBuffer
+  desk: ArrayBuffer
+  chair: ArrayBuffer
+}
+
+export type EmoteName = 'dance' | 'coffee' | 'sit' | 'lean' | 'sleep' | 'wave'
+
 export interface MountOptions {
   /** Folder with me.glb, desk.glb, chair.glb (default '/models/me/') */
   assetBase?: string
-  /** 'focus' (default): keys only while the scene has focus. 'global': whole page while visible. */
+  /** Use these bytes instead of fetching from assetBase (GLTFLoader.parse, no network) */
+  assets?: MeAssets
+  /** Start mode (default 'hero'); switch later with handle.setMode() */
+  mode?: SceneMode
+  /** Strip: pixels the canvas may draw ABOVE the container, so hops never clip the head (default 0) */
+  headroom?: number
+  /** Strip: stroll on his own when nobody steers (default true; off under reduced motion) */
+  wander?: boolean
+  /** 'focus': keys only while the scene has focus. 'global': whole page while visible.
+   *  Default 'focus', except the strip ('global' – it can't take focus). */
   keys?: KeyMode
-  /** Show the shortcut line at the bottom (default true) */
+  /** Show the shortcut line at the bottom (default true; never in the strip) */
   hints?: boolean
   lang?: Lang
   /** Walking/riding down against the front edge scrolls the host page (default false) */
@@ -40,6 +67,15 @@ export interface MountOptions {
 
 export interface MeHandle {
   me: Me
+  readonly mode: SceneMode
+  /** Switch mode in place (keeps the loaded models) */
+  setMode(mode: SceneMode): void
+  /** Same as the emote wheel / K; false when it can't happen right now */
+  emote(name: EmoteName): boolean
+  /** Hop (or spin the chair while seated) */
+  hop(): void
+  /** Open/close the emote wheel (T) */
+  toggleWheel(): void
   destroy(): void
   /** Present when opts.debug */
   debug?: MeDebug
@@ -65,11 +101,22 @@ export interface MeDebug {
   screenOf(x: number, y: number, z: number): [number, number]
   hints(): string
   cameraYaw(): number
+  /** Client rect of the canvas (strip: taller than the container by headroom) */
+  canvasRect(): [number, number, number, number]
   /** Live tuning objects (mutable, for experiments) */
   tuning: typeof TUNING
+  /** The three.js namespace (probes in tests) */
+  three: typeof THREE
 }
 
-const ASSETS = ['me.glb', 'desk.glb', 'chair.glb'] as const
+const ASSETS = ['me', 'desk', 'chair'] as const
+
+const BOUNDS: Record<Exclude<SceneMode, 'strip'>, Bounds> = {
+  hero: { minX: -3.4, maxX: 3.4, minZ: -2.2, maxZ: 1.5, ceiling: 3.6 },
+  mobile: { minX: -1.7, maxX: 2.2, minZ: -1.9, maxZ: 1.0, ceiling: 3.2 },
+}
+const HERO_VIEW: CameraHome = { yaw: 0, pitch: 0.17, distance: 7.6, target: new THREE.Vector3(0.2, 0.85, -0.3) }
+const START: Record<SceneMode, [number, number, number]> = { hero: [-0.9, 0.3, 0.25], mobile: [-0.45, 0.35, 0.3], strip: [0, 0, 0] }
 
 /**
  * Mount the interactive character + desk corner into any element.
@@ -77,6 +124,8 @@ const ASSETS = ['me.glb', 'desk.glb', 'chair.glb'] as const
  */
 export async function mountMe(container: HTMLElement, opts: MountOptions = {}): Promise<MeHandle> {
   const base = opts.assetBase ?? '/models/me/'
+  const headroom = Math.max(0, opts.headroom ?? 0)
+  let mode: SceneMode = opts.mode ?? 'hero'
   const lang = opts.lang ?? (document.documentElement.lang === 'sv' ? 'sv' : 'en')
 
   if (!document.getElementById('me-hints-css')) {
@@ -86,12 +135,12 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     document.head.appendChild(st)
   }
   if (getComputedStyle(container).position === 'static') container.style.position = 'relative'
-  if (!container.hasAttribute('tabindex')) container.tabIndex = 0
+  const ownTabindex = !container.hasAttribute('tabindex')
   container.classList.add('me-root')
   if (opts.background) container.style.background = opts.background
 
   const canvas = document.createElement('canvas')
-  canvas.style.cssText = 'position:absolute;inset:0;width:100%;height:100%;display:block;touch-action:none'
+  canvas.style.cssText = 'position:absolute;left:0;top:0;width:100%;height:100%;display:block;touch-action:none'
   canvas.setAttribute('role', 'img')
   canvas.setAttribute('aria-label', lang === 'sv' ? 'Daniel i 3D vid sitt skrivbord' : 'Daniel in 3D at his desk')
   container.appendChild(canvas)
@@ -110,7 +159,9 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   scene.environmentIntensity = 0.45
   scene.add(new THREE.HemisphereLight(0xffffff, 0xcfc3f5, 1.1))
   const sun = new THREE.DirectionalLight(0xfff6ee, 1.5)
-  sun.position.set(-2.5, 6, 4)
+  const SUN_OFFSET = new THREE.Vector3(-2.5, 6, 4)
+  sun.position.copy(SUN_OFFSET)
+  scene.add(sun.target)
   sun.castShadow = true
   sun.shadow.mapSize.set(1024, 1024)
   sun.shadow.camera.left = -5
@@ -123,16 +174,18 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   const rim = new THREE.DirectionalLight(0xb9a6ff, 1.0)
   rim.position.set(3, 2, -3)
   scene.add(rim)
-  const floor = new THREE.Mesh(new THREE.PlaneGeometry(30, 30), new THREE.ShadowMaterial({ opacity: 0.16 }))
+  const floor = new THREE.Mesh(new THREE.PlaneGeometry(80, 80), new THREE.ShadowMaterial({ opacity: 0.16 }))
   floor.rotation.x = -Math.PI / 2
   floor.receiveShadow = true
   scene.add(floor)
 
   const loader = new GLTFLoader()
   loader.setMeshoptDecoder(MeshoptDecoder)
-  const [meG, deskG, chairG] = (await Promise.all(ASSETS.map((f) => loader.loadAsync(base + f)))) as GLTF[]
+  const [meG, deskG, chairG] = (await Promise.all(
+    ASSETS.map((f) => (opts.assets ? loader.parseAsync(opts.assets[f], '') : loader.loadAsync(`${base}${f}.glb`))),
+  )) as GLTF[]
 
-  const bounds: Bounds = { minX: -3.4, maxX: 3.4, minZ: -2.2, maxZ: 1.5, ceiling: 3.6 }
+  const bounds: Bounds = { ...BOUNDS.hero }
   const deskYaw = -0.35
   const desk = new DeskCorner(deskG, new THREE.Vector3(1.05, 0, -0.75), deskYaw)
   scene.add(desk.group)
@@ -144,30 +197,145 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   const avatar = new Avatar(meG)
   scene.add(avatar.root)
 
-  const rig = new OrbitRig(
-    { yaw: 0, pitch: 0.17, distance: 7.6, target: new THREE.Vector3(0.2, 0.85, -0.3) },
-    canvas,
-    opts.wheelZoom ?? 'modifier',
-  )
+  const rig = new OrbitRig(HERO_VIEW, canvas, opts.wheelZoom ?? 'modifier')
+  // strip: straight side view, orthographic so "the whole width" is exact in pixels
+  const ortho = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 60)
+  const STRIP_PITCH = 0.08
+  ortho.position.set(0, Math.sin(STRIP_PITCH) * 20, Math.cos(STRIP_PITCH) * 20)
+  ortho.rotation.x = -STRIP_PITCH
+  const camera = () => (mode === 'strip' ? ortho : rig.camera)
+
   const keys = new Keys(container, opts.keys ?? 'focus')
+  const fullKeys = keys.owned
   const me = new Me(avatar, chair, desk, keys, rig, bounds)
-  me.pos.set(-0.9, 0, 0.3)
-  me.yaw = 0.25
+  me.pos.set(START.hero[0], 0, START.hero[1])
+  me.yaw = START.hero[2]
   if (opts.onState) me.onState(opts.onState)
   const grab = new Grab(canvas, me, rig)
-  canvas.addEventListener('pointerdown', () => container.focus({ preventScroll: true }))
+  const touch = new TouchControls(canvas, me, rig)
+  const stripTap = new StripTap(canvas, me, camera)
+  const wander = new Wander()
+  // keyboard focus on click (mouse/pen); a touch should not draw a focus ring
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.pointerType !== 'touch' && mode !== 'strip') container.focus({ preventScroll: true })
+  })
   const hints = opts.hints === false ? null : new HintBar(container, lang, [])
+  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+
+  const headPoint = (): [number, number] => {
+    const p = me.avatar.root.position
+    return screenOfCam(camera(), canvas.getBoundingClientRect(), p.x, p.y + 1.15, p.z)
+  }
+  const wheel = new EmoteWheel(me, lang, headPoint)
+  keys.onPress((code) => {
+    if (code === 'KeyT') return wheel.toggle()
+    if (code === 'Escape') return wheel.close()
+    const d = /^Digit([1-9])$/.exec(code)
+    if (d && wheel.open) wheel.pick(Number(d[1]) - 1)
+  })
+
+  // ---- framing per mode
+  /** Strip: px per metre so he plus a hop fit the canvas; lane = the full width */
+  let stripK = 60
+  const frameStrip = (w: number, h: number) => {
+    const ch = h + headroom
+    const apex = (TUNING.JUMP_VELOCITY_STRIP ** 2) / (2 * 17)
+    const need = 1.8 + apex + 0.16
+    stripK = Math.max(8, Math.min((ch - 4) / need, (h - 4) / 1.9))
+    const bottom = 5 / stripK
+    ortho.left = -w / 2 / stripK
+    ortho.right = w / 2 / stripK
+    ortho.bottom = -bottom
+    ortho.top = ch / stripK - bottom
+    ortho.updateProjectionMatrix()
+    const half = Math.max(0.3, w / 2 / stripK - 0.32)
+    bounds.minX = -half
+    bounds.maxX = half
+    bounds.minZ = -BODY_RADIUS
+    bounds.maxZ = BODY_RADIUS
+    bounds.ceiling = 3
+    me.pos.x = THREE.MathUtils.clamp(me.pos.x, -half + BODY_RADIUS, half - BODY_RADIUS)
+  }
+  /** Mobile: portrait-friendly orbit home that keeps both him and the desk in view */
+  let mobileW = 0
+  const frameMobile = (w: number, h: number, force: boolean) => {
+    rig.camera.fov = 36
+    rig.camera.updateProjectionMatrix()
+    if (!force && Math.abs(w - mobileW) < 2) return
+    mobileW = w
+    const vf = THREE.MathUtils.degToRad(36)
+    const hf = 2 * Math.atan(Math.tan(vf / 2) * (w / Math.max(h, 1)))
+    // fit ≈ 3.7 m across (him at the left, the desk's far end at the right) and ≈ 2.6 m tall
+    const dist = THREE.MathUtils.clamp(Math.max(1.85 / Math.tan(hf / 2), 1.25 / Math.tan(vf / 2)), 5, 16)
+    rig.setHome({ yaw: 0.12, pitch: 0.26, distance: dist, target: new THREE.Vector3(0.5, 1.12, -0.3) })
+  }
 
   // ---- size / visibility
-  const resize = () => {
+  const resize = (force = false) => {
     const w = container.clientWidth
     const h = container.clientHeight
-    renderer.setSize(w, h, false)
+    const ch = mode === 'strip' ? h + headroom : h
+    renderer.setSize(w, ch, false)
     rig.resize(w, h)
+    if (mode === 'strip') frameStrip(w, h)
+    else if (mode === 'mobile') frameMobile(w, h, force)
   }
-  const ro = new ResizeObserver(resize)
+
+  function setMode(next: SceneMode, first = false) {
+    const prev = mode
+    mode = next
+    const strip = next === 'strip'
+    desk.group.visible = !strip
+    chair.group.visible = !strip
+    me.desk = strip ? null : desk
+    me.chairOn = !strip
+    me.lane = strip
+    me.jumpV = strip ? TUNING.JUMP_VELOCITY_STRIP : TUNING.JUMP_VELOCITY
+    keys.owned = strip ? STRIP_KEYS : fullKeys
+    keys.mode = opts.keys ?? (strip ? 'global' : 'focus')
+    keys.clear()
+    // the strip listens page-wide and is not a tab stop of its own
+    if (ownTabindex) {
+      if (strip) container.removeAttribute('tabindex')
+      else container.tabIndex = 0
+    }
+    grab.enabled = next === 'hero'
+    touch.enabled = next === 'mobile'
+    stripTap.enabled = strip
+    wander.enabled = strip && opts.wander !== false && !reduced
+    wheel.close()
+    const cs = canvas.style
+    cs.touchAction = next === 'hero' ? 'none' : 'pan-y'
+    cs.pointerEvents = strip ? 'none' : ''
+    cs.top = strip ? `${-headroom}px` : '0'
+    cs.height = strip ? `calc(100% + ${headroom}px)` : '100%'
+    canvas.setAttribute('aria-label', strip
+      ? (lang === 'sv' ? 'Daniel i 3D som promenerar' : 'Daniel in 3D, strolling')
+      : (lang === 'sv' ? 'Daniel i 3D vid sitt skrivbord' : 'Daniel in 3D at his desk'))
+    if (hints) {
+      hints.el.hidden = strip
+      hints.style = next === 'mobile' ? 'touch' : 'keys'
+    }
+    if (!strip) Object.assign(bounds, BOUNDS[next])
+    rig.camera.fov = 30
+    rig.camera.updateProjectionMatrix()
+    if (next === 'hero') rig.setHome(HERO_VIEW)
+    rig.follow = next === 'mobile' ? 0.3 : 0.35
+    if (prev === 'strip' || strip || first) {
+      chair.position.copy(chair.home)
+      chair.yaw = chair.homeYaw
+      chair.vel.set(0, 0)
+      chair.spin = 0
+    }
+    if (first || prev !== next) {
+      const [x, z, yaw] = START[next]
+      if (strip || prev === 'strip' || !me.grounded || first) me.reset(x, z, strip ? Math.PI / 2 : yaw)
+    }
+    resize(true)
+  }
+  const ro = new ResizeObserver(() => resize())
   ro.observe(container)
-  resize()
+  setMode(mode, true)
   let onScreen = true
   const io = new IntersectionObserver((es) => {
     onScreen = es[0].isIntersecting
@@ -178,9 +346,8 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
 
   // ---- page scroll while walking down (opt-in)
   let scrollV = 0
-  const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   const scrollStep = (dt: number) => {
-    if (!opts.scrollOnWalk) return
+    if (!opts.scrollOnWalk || mode !== 'hero') return
     let want = me.scrollIntent()
     if (want < 0 && !(container.getBoundingClientRect().top < 0 && window.scrollY > 0)) want = 0
     const target = want * (keys.shift ? 1500 : 800) * (reduced ? 0.5 : 1)
@@ -196,13 +363,18 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   let raf = 0
   let paused = false
   const frame = (dt: number) => {
+    wander.update(me, bounds.minX + 0.4, bounds.maxX - 0.4)
     me.update(dt)
-    if (!reduced) desk.tick(me.clock)
+    if (!reduced && mode !== 'strip') desk.tick(me.clock)
     rig.update(dt, me.pos)
+    // the shadow camera only covers ±5 m: in the long strip it walks along with him
+    if (mode === 'strip') sun.target.position.set(me.pos.x, 0, 0)
+    else sun.target.position.set(0, 0, 0)
+    sun.position.copy(sun.target.position).add(SUN_OFFSET)
     hints?.update(me)
     scrollStep(dt)
   }
-  const render = () => renderer.render(scene, rig.camera)
+  const render = () => renderer.render(scene, camera())
   const loop = () => {
     raf = requestAnimationFrame(loop)
     timer.update()
@@ -223,6 +395,15 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
 
   const handle: MeHandle = {
     me,
+    get mode() {
+      return mode
+    },
+    setMode: (m) => {
+      if (m !== mode) setMode(m)
+    },
+    emote: (name) => me.emote(name),
+    hop: () => me.hop(),
+    toggleWheel: () => wheel.toggle(),
     destroy() {
       cancelAnimationFrame(raf)
       timer.dispose()
@@ -231,6 +412,9 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
       keys.dispose()
       rig.dispose()
       grab.dispose()
+      touch.dispose()
+      stripTap.dispose()
+      wheel.dispose()
       hints?.dispose()
       renderer.dispose()
       pmrem.dispose()
@@ -288,12 +472,13 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
         me.go('thrown')
       },
       tuning: TUNING,
-      screenOf(x, y, z) {
-        const v = new THREE.Vector3(x, y, z).project(rig.camera)
-        const r = canvas.getBoundingClientRect()
-        return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height]
-      },
+      three: THREE,
+      screenOf: (x, y, z) => screenOfCam(camera(), canvas.getBoundingClientRect(), x, y, z),
       hints: () => hints?.el.textContent ?? '',
+      canvasRect() {
+        const r = canvas.getBoundingClientRect()
+        return [r.left, r.top, r.width, r.height]
+      },
       cameraYaw: () => rig.yawT,
       metrics() {
         avatar.root.updateMatrixWorld(true)
@@ -304,7 +489,16 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
         const lh = avatar.boneWorld('LeftHand', new THREE.Vector3())
         const rh = avatar.boneWorld('RightHand', new THREE.Vector3())
         const r3 = (v: THREE.Vector3) => [+v.x.toFixed(3), +v.y.toFixed(3), +v.z.toFixed(3)]
+        const cr = canvas.getBoundingClientRect()
+        const head = avatar.boneWorld('Head', new THREE.Vector3())
         return {
+          mode,
+          bounds: { ...bounds },
+          headScreen: screenOfCam(camera(), cr, head.x, head.y + 0.14, head.z).map((v) => +v.toFixed(1)),
+          feetScreen: screenOfCam(camera(), cr, me.pos.x, me.pos.y, me.pos.z).map((v) => +v.toFixed(1)),
+          canvasTop: +cr.top.toFixed(1),
+          steer: me.steer ? r3(me.steer) : null,
+          typing: +me.typing.w.toFixed(3),
           state: me.state,
           clip: avatar.current,
           weight: +avatar.totalWeight().toFixed(3),

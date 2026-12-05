@@ -9,16 +9,20 @@
 export type KeyMode = 'focus' | 'global'
 
 const MOVE = new Set(['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])
-const OWNED = new Set([...MOVE, 'Space', 'KeyE', 'KeyF', 'KeyC', 'KeyQ', 'KeyR', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'KeyG', 'KeyH', 'KeyB', 'Equal', 'Minus'])
+const OWNED = new Set([...MOVE, 'Space', 'KeyE', 'KeyF', 'KeyC', 'KeyQ', 'KeyR', 'ShiftLeft', 'ShiftRight', 'ControlLeft', 'KeyG', 'KeyH', 'KeyB', 'KeyK', 'KeyT', 'Equal', 'Minus'])
+/** Strip: only sideways + hop + emotes; up/down stay with the page (scrolling) */
+export const STRIP_KEYS = new Set(['KeyA', 'KeyD', 'ArrowLeft', 'ArrowRight', 'Space', 'KeyK', 'KeyT', 'KeyB', 'KeyH'])
 
 export class Keys {
   private down = new Set<string>()
   private handlers: ((code: string) => void)[] = []
   enabled = true
   visible = true
+  /** Keys this scene reacts to (and keeps from the page) */
+  owned: Set<string> = OWNED
 
   private container: HTMLElement
-  private mode: KeyMode
+  mode: KeyMode
 
   constructor(container: HTMLElement, mode: KeyMode) {
     this.container = container
@@ -33,13 +37,16 @@ export class Keys {
     const t = e.target as HTMLElement | null
     if (t && (t.closest?.('input, textarea, select, [contenteditable="true"]'))) return false
     if (e.metaKey || e.altKey) return false
+    if (!this.owned.has(e.code) && !/^Digit[1-9]$|^Escape$/.test(e.code)) return false
+    // Space/Enter on a focused control outside the scene belongs to that control
+    if (this.mode === 'global' && t && !this.container.contains(t) && t.closest?.('a, button, summary, [role="button"]') && e.code === 'Space') return false
     if (this.mode === 'focus') return this.container.contains(document.activeElement)
     return true
   }
 
   private onDown = (e: KeyboardEvent) => {
     if (!this.accepts(e)) return
-    if (OWNED.has(e.code)) e.preventDefault()
+    if (this.owned.has(e.code)) e.preventDefault()
     const first = !this.down.has(e.code)
     this.down.add(e.code)
     if (first && !e.repeat) for (const h of this.handlers) h(e.code)

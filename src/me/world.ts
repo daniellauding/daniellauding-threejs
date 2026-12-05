@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { GLTF } from 'three/addons/loaders/GLTFLoader.js'
-import { WindowWall } from './room'
+import { WindowWall, type RoomOptions } from './room'
 
 /**
  * Desk corner: desk model + wall with a window + shelf + rug, all inside one group so the
@@ -11,6 +11,8 @@ import { WindowWall } from './room'
 
 export const DESK_WIDTH = 1.6
 export const WALL = { height: 2.5, thickness: 0.06, width: 3.0 }
+/** Collision for the wall: where the painted wall is solid (it fades out further left) */
+const WALL_SOLID = { x0: -3.0, x1: 1.9, depth: 0.2 }
 /** Shelf on the wall left of the window, beside the desk (so hanging clears it) */
 export const SHELF = { y: 2.05, length: 0.6, depth: 0.3, thickness: 0.035, x: -1.2 }
 
@@ -48,7 +50,7 @@ export class DeskCorner {
   private heights = new Float32Array(0)
   private inv = new THREE.Matrix4()
 
-  constructor(gltf: GLTF, position: THREE.Vector3, yaw: number) {
+  constructor(gltf: GLTF, position: THREE.Vector3, yaw: number, room: RoomOptions = {}) {
 
     // Desk model: footprint DESK_WIDTH wide, centred, feet on the floor
     const dm = gltf.scene
@@ -78,8 +80,7 @@ export class DeskCorner {
 
     // Wall behind the desk with a window over the monitor, shelf to the left
     this.wallZ = this.deskBox.min.z - 0.1
-    const wallMat = new THREE.MeshStandardMaterial({ color: 0xf1edf8, roughness: 0.95 })
-    this.window = new WindowWall(WALL.width, WALL.height, WALL.thickness, this.wallZ, wallMat)
+    this.window = new WindowWall(this.wallZ, room)
     this.group.add(this.window.group)
 
     const wood = new THREE.MeshStandardMaterial({ color: 0xd9c4a5, roughness: 0.7 })
@@ -87,6 +88,7 @@ export class DeskCorner {
     shelf.position.set(SHELF.x, SHELF.y, this.wallZ - WALL.thickness / 2 + SHELF.depth / 2 - 0.02)
     shelf.castShadow = true
     this.group.add(shelf)
+    this.window.track(shelf)
 
     // Soft rug
     const rug = new THREE.Mesh(
@@ -117,9 +119,9 @@ export class DeskCorner {
   private rasterise() {
     const pad = 0.1
     const b = this.deskBox
-    this.hx0 = Math.min(b.min.x, -WALL.width / 2) - pad
-    this.hz0 = Math.min(b.min.z, this.wallZ - WALL.thickness) - pad
-    const hx1 = Math.max(b.max.x, WALL.width / 2) + pad
+    this.hx0 = Math.min(b.min.x, WALL_SOLID.x0) - pad
+    this.hz0 = Math.min(b.min.z, this.wallZ - WALL_SOLID.depth) - pad
+    const hx1 = Math.max(b.max.x, WALL_SOLID.x1) + pad
     const hz1 = b.max.z + pad
     this.nx = Math.ceil((hx1 - this.hx0) / CELL)
     this.nz = Math.ceil((hz1 - this.hz0) / CELL)
@@ -141,7 +143,7 @@ export class DeskCorner {
           if (hit) h = this.group.worldToLocal(hit.point.clone()).y
         }
         // half-wall
-        if (Math.abs(lx) < WALL.width / 2 && lz > this.wallZ - WALL.thickness && lz < this.wallZ) {
+        if (lx > WALL_SOLID.x0 && lx < WALL_SOLID.x1 && lz > this.wallZ - WALL_SOLID.depth && lz < this.wallZ) {
           h = Math.max(h, WALL.height)
         }
         this.heights[iz * this.nx + ix] = h
@@ -196,11 +198,12 @@ export class DeskCorner {
     return Math.hypot(dx, dz) < dist
   }
 
-  tick(t: number) {
+  tick(t: number, camera?: THREE.Vector3) {
     this.screen?.tick(t)
-    this.window.tick(Math.min(0.1, Math.max(0, t - this.lastT)))
+    this.window.tick(Math.min(0.1, Math.max(0, t - this.lastT)), camera ? this.toLocal(camera, this._c) : undefined)
     this.lastT = t
   }
+  private _c = new THREE.Vector3()
 
   /** Monitor centre (world) and the direction it faces */
   monitor(center: THREE.Vector3, normal: THREE.Vector3) {

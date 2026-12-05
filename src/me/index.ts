@@ -81,6 +81,10 @@ export interface MountOptions {
   onComputer?: () => void
   /** Sunset through the window (default true; the visitor's toggle is remembered) */
   view?: boolean
+  /** A real picture for the view (bytes or URL); the painted sunset is the fallback */
+  viewImage?: ArrayBuffer | string
+  /** From behind the wall: a facade with the window into the room, sand and sea (default true) */
+  outside?: boolean
 }
 
 export interface MeHandle {
@@ -227,7 +231,22 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
 
   const bounds: Bounds = { ...BOUNDS.hero }
   const deskYaw = -0.35
-  const desk = new DeskCorner(deskG, new THREE.Vector3(1.05, 0, -0.75), deskYaw)
+  const desk = new DeskCorner(deskG, new THREE.Vector3(1.05, 0, -0.75), deskYaw, { outside: opts.outside })
+  if (opts.viewImage) {
+    // bytes: decoded without a URL or fetch; a URL: an <img> (img-src)
+    const src = opts.viewImage
+    const ready = typeof src === 'string'
+      ? new Promise<HTMLImageElement>((ok, no) => {
+          const im = new Image()
+          im.onload = () => ok(im)
+          im.onerror = no
+          im.src = src
+        })
+      : createImageBitmap(new Blob([src]))
+    ready.then((img) => desk.window.setViewImage(img)).catch(() => {
+      /* keep the painted view */
+    })
+  }
   scene.add(desk.group)
   const chair = new Chair(chairG)
   const home = new THREE.Vector3(0, 0, desk.deskBox.max.z + 0.26).applyMatrix4(desk.group.matrixWorld)
@@ -537,6 +556,7 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   let raf = 0
   let paused = false
   const before = new THREE.Vector3()
+  const camLocal = new THREE.Vector3()
   const ndc = new THREE.Vector3()
   /** Is a world point inside the visible frame (with a margin)? */
   const inFrame = (x: number, y: number, z: number, m: number) => {
@@ -615,8 +635,10 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     keepInFrame()
     activityStep(dt)
     textStep(dt)
-    if (reduced) desk.window.tick(1)
-    if (!reduced && mode !== 'strip') desk.tick(me.clock)
+    if (mode !== 'strip') {
+      if (reduced) desk.window.tick(1, desk.toLocal(rig.camera.position, camLocal))
+      else desk.tick(me.clock, rig.camera.position)
+    }
     // hero: the view stays framed on the corner while he is inside it (so he can
     // walk up to the page text and push it); near the edge of the picture it
     // starts to follow him, fully when he is far out

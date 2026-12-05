@@ -296,6 +296,31 @@ async function open(query, viewport, touch = false) {
   }
   await ev('d.step(4)')
   check('handstand ends standing', (await metrics()).state === 'idle', (await metrics()).state)
+
+  // only explicit input ends an emote: 20 mouse moves over the scene leave him lying
+  await ev(`me.reset(-0.6, 0.6, 0.4); d.step(0.3); h.emote('lie'); d.step(1.5)`)
+  for (let i = 0; i < 20; i++) {
+    await page.mouse.move(500 + ((i * 47) % 800), 200 + ((i * 83) % 600))
+    await ev('d.step(0.05)')
+  }
+  check('lying + 20 mouse moves → still lying', (await metrics()).state === 'lying', (await metrics()).state)
+  await ev(`h.emote('sideLie'); d.step(1)`)
+  for (let i = 0; i < 20; i++) {
+    await page.mouse.move(1300 - ((i * 53) % 800), 150 + ((i * 61) % 650))
+    await ev('d.step(0.05)')
+  }
+  check('side lying + 20 mouse moves → still side lying', (await metrics()).state === 'sideLying', (await metrics()).state)
+  await ev(`me.go('idle'); d.step(1)`)
+
+  // the room from behind: facade fades in, the inside window parts stay (seen through the window)
+  const c = await ev('return me.desk.group.position.toArray()')
+  await ev(`d.view(-0.35 + Math.PI, 0.3, 4, [${c[0]}, 1.3, ${c[2]}]); d.step(0.5)`)
+  check('behind the wall: the facade outside is shown', await ev('return me.desk.window.outside.visible'))
+  await ev(`d.view(0, 0.17, 7.6, [0.2, 0.85, -0.3]); d.step(0.5)`)
+  check('in front: no facade, sand or sea', !(await ev('return me.desk.window.outside.visible')))
+  await ev(`me.desk.window.setOutside(false); d.view(-0.35 + Math.PI, 0.3, 4, [${c[0]}, 1.3, ${c[2]}]); d.step(0.5)`)
+  check('outside off + behind: window parts fade away (nothing floats)', await ev('return !me.desk.window.inside.visible && !me.desk.window.outside.visible'))
+  await ev(`me.desk.window.setOutside(true); d.view(0, 0.17, 7.6, [0.2, 0.85, -0.3]); d.step(0.5)`)
   await ctx.close()
 }
 

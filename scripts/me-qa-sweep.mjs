@@ -83,6 +83,21 @@ async function open(query, viewport, touch = false) {
   await shot('zoom', 'Z: närbild på skärmen')
   await ev(`h.zoomScreen(false); d.step(1.6)`)
 
+  // the room from the front, the side and behind (facade, sand, sea)
+  await ev(`me.reset(-0.6, 0.5, 0.3); d.chairHome(); d.place(0.2, 0.4, 0); d.press('KeyE'); d.release('KeyE'); for (let i = 0; i < 600 && me.state !== 'seated'; i++) d.step(1/30); for (let i = 0; i < 3; i++) { me.lastInput = me.clock; me.idleSince = me.clock; d.step(1) }`)
+  const rc = await ev('return me.desk.group.position.toArray()')
+  await ev(`d.view(-0.35, 0.18, 4.2, [${rc[0]}, 1.25, ${rc[2]}]); d.step(0.6)`)
+  await shot('room-front', 'Rummet framifrån (vit vägg, fönster, ljusinsläpp)')
+  await ev(`d.view(-0.35 - 1.35, 0.2, 6.5, [${rc[0]}, 1.1, ${rc[2]}]); d.step(0.6)`)
+  await shot('room-side', 'Rummet från sidan (smyg, djup)')
+  await ev(`d.view(-0.35 + Math.PI, 0.35, 4.6, [${rc[0]}, 1.3, ${rc[2]}]); d.step(0.6)`)
+  await shot('room-back', 'Bakifrån: fasad, in genom fönstret')
+  await ev(`d.view(-0.35 + Math.PI - 0.8, 0.28, 8, [${rc[0]}, 1.0, ${rc[2]}]); d.step(0.6)`)
+  await shot('room-back-wide', 'Bakifrån snett: sand mot havet')
+  await ev(`me.desk.window.setOutside(false); d.step(0.6)`)
+  await shot('room-back-off', 'Bakifrån med outside:false (rummet tonar ut)')
+  await ev(`me.desk.window.setOutside(true); ${home}; d.press('KeyE'); d.release('KeyE'); for (let i = 0; i < 300 && me.state !== 'idle'; i++) d.step(1/30); d.step(0.5)`)
+
   // window open, view off
   await ev(`h.openWindow(true); d.step(1.5); const c = me.desk.group.position; d.view(-0.35, 0.15, 3.4, [c.x, 1.4, c.z])`)
   await shot('window-open', 'V: fönstret öppet')

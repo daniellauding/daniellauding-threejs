@@ -241,7 +241,7 @@ async function views(id, size) {
   await page.keyboard.press('Escape')
   await page.waitForTimeout(200)
   const menu = await page.evaluate(() => [...document.querySelectorAll('#game-menu .menu-maps .menu-btn')].map((b) => [b.textContent, b.classList.contains('active')]))
-  check('Esc menu lists the maps, current one marked', menu.length === 3 && menu.find((m) => m[0] === 'Outpost')?.[1] === true, menu)
+  check('Esc menu lists the maps, current one marked', menu.length === 4 && menu.find((m) => m[0] === 'Outpost')?.[1] === true, menu)
   await page.click('#game-menu [data-action="map-playground"]')
   await page.waitForFunction(() => window.__game.maps.currentMap() === 'playground', null, { timeout: 10000 })
   const after = await ev(`await wait(600); return {

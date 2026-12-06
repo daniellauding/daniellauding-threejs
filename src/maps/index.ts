@@ -20,6 +20,7 @@ export const MAPS: MapEntry[] = [
   { id: 'playground', name: 'Playground', blurb: 'the open sandbox (props, range, horses)', load: async () => { throw new Error('playground is not a map file') } },
   { id: 'arena1', name: 'Arena 1', blurb: 'compact 2-team arena, 1v1 / 2v2', load: () => import('./data/arena1').then((m) => m.default) },
   { id: 'outpost', name: 'Outpost', blurb: 'outdoor sample: trees, rocks, vehicles, shack', load: () => import('./data/outpost').then((m) => m.default) },
+  { id: 'longshot', name: 'Longshot', blurb: 'long 2-team sniper map: towers, valley, ridge, ditch', load: () => import('./data/longshot').then((m) => m.default) },
 ]
 
 type Runtime = typeof import('./runtime')

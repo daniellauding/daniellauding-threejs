@@ -12,6 +12,7 @@ import {
 import { joystick } from './input/touch'
 import { pollGamepad } from './input/gamepad'
 import { animateWater, type EnvironmentType } from './environment'
+import { updateProps } from './props'
 
 export interface PlayerState {
   position: THREE.Vector3
@@ -65,6 +66,8 @@ const eyePos = new THREE.Vector3()
 const camOffset = new THREE.Vector3()
 const lookDir = new THREE.Vector3()
 const lookTarget = new THREE.Vector3()
+
+let headBone: THREE.Object3D | null | undefined
 
 // Skateboard ride state (smoothed lean/pitch)
 let boardLean = 0
@@ -222,6 +225,9 @@ function update(delta: number) {
     }
   }
 
+  // Loose props: fall, roll, get kicked
+  updateProps(delta, player.position, player.velocity)
+
   // Update character model
   const horizontalSpeed = Math.sqrt(player.velocity.x ** 2 + player.velocity.z ** 2)
   character.setPosition(player.position.x, player.position.y, player.position.z)
@@ -245,6 +251,9 @@ function update(delta: number) {
   // Show/hide model - in FPS show body (camera clips through head naturally)
   if (character.model) {
     character.model.visible = isFpsMode() || cam.thirdPerson
+    // FPS: no head (the camera sits inside it; looking up showed the inside of the cap)
+    headBone ??= character.model.getObjectByName('Head') ?? null
+    if (headBone) headBone.scale.setScalar(isFpsMode() ? 0.001 : 1)
   }
 
   // Camera orbits around player (WoW-style: independent of character facing)
@@ -320,7 +329,7 @@ function update(delta: number) {
   // Rifle follows RightHand bone automatically (no per-frame update needed)
 
   // Weapon crosshair (only write to DOM on change)
-  const holdingWeapon = interactions.activeItem?.config.type === 'hold'
+  const holdingWeapon = interactions.activeItem?.config.type === 'hold' && !interactions.activeItem.config.carry
   const crosshairClass = holdingWeapon ? (isAiming() ? 'active aiming' : 'active') : ''
   if (crosshairClass !== lastCrosshairClass) {
     weaponCrosshair.className = crosshairClass

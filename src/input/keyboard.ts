@@ -66,11 +66,13 @@ export function toggleFpsMode() {
     cam.distance = 0
     cam.currentDistance = 0
     cam.thirdPerson = false
+    cam.pitch = 0 // look straight ahead
     canvas.requestPointerLock()
   } else {
     camera.fov = 60
     cam.distance = 5
     cam.thirdPerson = true
+    clampThirdPersonPitch()
     if (document.pointerLockElement === canvas) document.exitPointerLock()
   }
   camera.updateProjectionMatrix()
@@ -86,6 +88,7 @@ export function cycleCameraMode() {
     camera.fov = 60
     cam.distance = 5
     cam.thirdPerson = true
+    clampThirdPersonPitch()
     camera.updateProjectionMatrix()
     if (document.pointerLockElement === canvas) document.exitPointerLock()
     addChatMessage('* Free camera mode', 'system-msg')
@@ -97,6 +100,7 @@ export function cycleCameraMode() {
     cam.distance = 0
     cam.currentDistance = 0
     cam.thirdPerson = false
+    cam.pitch = 0 // look straight ahead
     camera.updateProjectionMatrix()
     // requestPointerLock returns a Promise in modern browsers; it rejects for
     // untrusted events (e.g. gamepad-triggered) — revert to free camera then
@@ -106,6 +110,7 @@ export function cycleCameraMode() {
       camera.fov = 60
       cam.distance = 5
       cam.thirdPerson = true
+      clampThirdPersonPitch()
       camera.updateProjectionMatrix()
       addChatMessage('* FPS unavailable (needs user input)', 'system-msg')
     })
@@ -123,10 +128,36 @@ interface KeyboardDeps {
   interactions: InteractionManager
   interactionAnims: Record<string, AnimationDef>
   handleInteraction: () => void
+  throwHeld: () => void
+}
+
+/** First-person pitch limit (Quake-style free look) */
+const FP_PITCH = THREE.MathUtils.degToRad(85)
+/** Third-person orbit limits (as before) */
+const TP_PITCH_MIN = -Math.PI / 6
+const TP_PITCH_MAX = Math.PI / 2.2
+
+/** Looking through his eyes (F/Tab FPS mode, or zoomed all the way in) */
+function firstPerson() {
+  return fpsMode || !cam.thirdPerson
+}
+
+/** Mouse look: up = look up in first person; in third person the orbit keeps its feel */
+function lookBy(dx: number, dy: number, yawTarget: 'yaw' | 'alt') {
+  const s = 0.003
+  if (yawTarget === 'yaw') cam.yaw -= dx * s
+  else altYawOffset -= dx * s
+  if (firstPerson()) cam.pitch = THREE.MathUtils.clamp(cam.pitch - dy * s, -FP_PITCH, FP_PITCH)
+  else cam.pitch = THREE.MathUtils.clamp(cam.pitch + dy * s, TP_PITCH_MIN, TP_PITCH_MAX)
+}
+
+/** Back to third person: the orbit cannot go below the floor */
+function clampThirdPersonPitch() {
+  cam.pitch = THREE.MathUtils.clamp(cam.pitch, TP_PITCH_MIN, TP_PITCH_MAX)
 }
 
 export function initKeyboard(deps: KeyboardDeps) {
-  const { player, character, interactions, interactionAnims, handleInteraction } = deps
+  const { player, character, interactions, interactionAnims, handleInteraction, throwHeld } = deps
 
   document.addEventListener('keydown', (e) => {
     if (isChatActive()) return
@@ -190,14 +221,10 @@ export function initKeyboard(deps: KeyboardDeps) {
 
   canvas.addEventListener('contextmenu', (e) => e.preventDefault())
 
-  // Exit FPS mode when pointer lock is lost (Esc)
+  // Esc releases the mouse (pointer lock) but stays in FPS: click to aim again (as in Quake)
   document.addEventListener('pointerlockchange', () => {
     if (fpsMode && document.pointerLockElement !== canvas) {
-      fpsMode = false
-      camera.fov = 60
-      cam.distance = 5
-      cam.thirdPerson = true
-      camera.updateProjectionMatrix()
+      addChatMessage('* Mouse released – click to aim again (F leaves FPS)', 'system-msg')
     }
   })
 
@@ -207,18 +234,8 @@ export function initKeyboard(deps: KeyboardDeps) {
     const isFpsLocked = fpsMode && document.pointerLockElement === canvas
     if (!isRightMouseDown && !isLeftMouseDown && !isFpsLocked) return
     if (aiming && !fpsMode) return
-    const sensitivity = 0.003
-
-    if (fpsMode) {
-      // FPS: mouse right = look right, mouse up = look up (natural FPS aiming)
-      cam.yaw -= e.movementX * sensitivity
-      cam.pitch -= e.movementY * sensitivity
-    } else {
-      // Third-person orbit: drag right = look right, drag up = look up
-      cam.yaw -= e.movementX * sensitivity
-      cam.pitch += e.movementY * sensitivity
-    }
-    cam.pitch = Math.max(-Math.PI / 6, Math.min(Math.PI / 2.2, cam.pitch))
+    // first person (FPS or zoomed in): mouse up = look up; third person: orbit as before
+    lookBy(e.movementX, e.movementY, 'yaw')
 
     // Classic mode: right-drag also turns the character (left-drag only orbits)
     if (classicMode && isRightMouseDown) {
@@ -229,10 +246,7 @@ export function initKeyboard(deps: KeyboardDeps) {
   // Alt+mouse = freelook (pointer locked so no edge limit)
   document.addEventListener('mousemove', (e) => {
     if (!altFreelook || document.pointerLockElement !== canvas) return
-    const sensitivity = 0.003
-    altYawOffset -= e.movementX * sensitivity
-    cam.pitch += e.movementY * sensitivity
-    cam.pitch = Math.max(-Math.PI / 6, Math.min(Math.PI / 2.2, cam.pitch))
+    lookBy(e.movementX, e.movementY, 'alt')
   })
 
   // Scroll = zoom
@@ -242,6 +256,7 @@ export function initKeyboard(deps: KeyboardDeps) {
     cam.distance += e.deltaY * 0.01
     cam.distance = Math.max(cam.minDistance, Math.min(cam.maxDistance, cam.distance))
     cam.thirdPerson = cam.distance > cam.minDistance + 0.1
+    if (cam.thirdPerson) clampThirdPersonPitch()
   }, { passive: false })
 
   // Left click on objects = raycasting (placeholder for future interaction)
@@ -255,12 +270,22 @@ export function initKeyboard(deps: KeyboardDeps) {
   // Left click = interact with objects OR shoot if holding weapon
   canvas.addEventListener('click', (e) => {
     if (leftDragDist > 5) return // was a drag-to-orbit, not a click
+    // FPS with the mouse released (Esc): this click only captures it again
+    if (fpsMode && document.pointerLockElement !== canvas) {
+      Promise.resolve(canvas.requestPointerLock()).catch(() => {})
+      return
+    }
+    // carrying a small prop: click throws it
+    if (interactions.activeItem?.config.carry) {
+      throwHeld()
+      return
+    }
     const rect = canvas.getBoundingClientRect()
     mouseNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1
     mouseNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1
 
     // If holding a weapon, shoot (raycast from camera center)
-    const holdingWeapon = interactions.activeItem?.config.type === 'hold'
+    const holdingWeapon = interactions.activeItem?.config.type === 'hold' && !interactions.activeItem.config.carry
     if (holdingWeapon) {
       // Shoot from screen center
       raycaster.setFromCamera(new THREE.Vector2(0, 0), camera)
@@ -304,7 +329,7 @@ export function initKeyboard(deps: KeyboardDeps) {
 
   // Right-click while holding weapon = aim/zoom
   canvas.addEventListener('mousedown', async (e) => {
-    if (e.button === 2 && interactions.activeItem?.config.type === 'hold') {
+    if (e.button === 2 && interactions.activeItem?.config.type === 'hold' && !interactions.activeItem.config.carry) {
       aiming = true
       camera.fov = 30
       camera.updateProjectionMatrix()

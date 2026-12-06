@@ -1,0 +1,379 @@
+/* Multiplayer UI (lobby, scoreboard, kill feed, name tags). Only loaded when
+   multiplayer is on; follows the look of the game menu in style.css. */
+
+/* --- Lobby --- */
+#mp-lobby {
+  position: fixed;
+  inset: 0;
+  z-index: 60;
+  background: rgba(0, 0, 0, 0.55);
+  backdrop-filter: blur(10px);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  animation: menuFadeIn 0.2s ease-out;
+  user-select: none;
+  -webkit-user-select: none;
+}
+#mp-lobby.hidden {
+  display: none;
+}
+#mp-lobby .menu-panel {
+  width: min(360px, 100%);
+  gap: 12px;
+}
+#mp-lobby h2 {
+  margin-bottom: 0;
+}
+.mp-sub {
+  color: rgba(255, 255, 255, 0.55);
+  font-size: 13px;
+  text-align: center;
+  margin-top: -6px;
+}
+.mp-label {
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+}
+.mp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+#mp-name {
+  padding: 10px 14px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: white;
+  font-size: 16px; /* 16px: no zoom-on-focus on iOS */
+  font-family: system-ui, sans-serif;
+  outline: none;
+  user-select: text;
+  -webkit-user-select: text;
+}
+#mp-name:focus-visible {
+  border-color: rgba(255, 255, 255, 0.55);
+  background: rgba(255, 255, 255, 0.1);
+}
+.mp-chars {
+  display: grid;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 8px;
+}
+.mp-char {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  padding: 10px 4px 8px;
+  min-height: 64px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 12px;
+  font-family: system-ui, sans-serif;
+  cursor: pointer;
+  transition: background 0.15s, border-color 0.15s;
+}
+.mp-char:hover {
+  background: rgba(255, 255, 255, 0.1);
+}
+.mp-char[aria-checked='true'] {
+  border-color: rgba(255, 255, 255, 0.7);
+  background: rgba(255, 255, 255, 0.14);
+  color: white;
+}
+.mp-char:focus-visible,
+#mp-lobby .menu-btn:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.8);
+  outline-offset: 2px;
+}
+.mp-swatch {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 2px solid rgba(255, 255, 255, 0.35);
+}
+.mp-actions {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+.mp-actions .menu-btn {
+  min-height: 44px;
+}
+#mp-lobby .menu-btn.primary {
+  background: rgba(255, 255, 255, 0.9);
+  color: #14141e;
+  font-weight: 700;
+  border-color: transparent;
+}
+#mp-lobby .menu-btn.primary:hover {
+  background: white;
+}
+#mp-lobby .menu-btn:disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.mp-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+}
+.mp-status {
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 12px;
+  text-align: center;
+  min-height: 1.4em;
+}
+.mp-status.warn {
+  color: #ffb36b;
+}
+.mp-status .dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #5ee08a;
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+
+/* --- Always-on corner: player count + top 3 --- */
+#mp-corner {
+  position: fixed;
+  top: 12px;
+  left: 12px;
+  z-index: 20;
+  color: rgba(255, 255, 255, 0.85);
+  font-size: 12px;
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+  border-radius: 10px;
+  padding: 8px 12px;
+  pointer-events: none;
+  min-width: 140px;
+}
+#mp-corner .mp-online {
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  margin-bottom: 2px;
+}
+#mp-corner .mp-online.off .dot {
+  background: #ffb36b;
+}
+#mp-corner .dot {
+  display: inline-block;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #5ee08a;
+  margin-right: 6px;
+  vertical-align: 1px;
+}
+#mp-corner ol {
+  list-style: none;
+  font-variant-numeric: tabular-nums;
+}
+#mp-corner li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  color: rgba(255, 255, 255, 0.7);
+}
+#mp-corner li.me {
+  color: white;
+  font-weight: 600;
+}
+#mp-corner .mp-keyhint {
+  margin-top: 4px;
+  color: rgba(255, 255, 255, 0.4);
+  font-size: 11px;
+}
+
+/* --- Kill feed --- */
+#mp-feed {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 20;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 4px;
+  pointer-events: none;
+}
+.mp-feed-item {
+  color: rgba(255, 255, 255, 0.9);
+  font-size: 13px;
+  background: rgba(0, 0, 0, 0.5);
+  backdrop-filter: blur(6px);
+  border-radius: 6px;
+  padding: 4px 10px;
+  animation: chatFadeIn 0.2s ease-out;
+  transition: opacity 0.5s;
+}
+.mp-feed-item.me {
+  border: 1px solid rgba(255, 255, 255, 0.45);
+}
+.mp-feed-item .weapon {
+  color: #9fd8ff;
+  font-weight: 700;
+  font-size: 11px;
+  margin: 0 6px;
+}
+
+/* --- Center message (You fragged X / Fragged by X) --- */
+#mp-center {
+  position: fixed;
+  top: 28%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 22;
+  color: white;
+  font-size: 20px;
+  font-weight: 700;
+  text-shadow: 0 2px 10px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+  text-align: center;
+  transition: opacity 0.3s;
+}
+#mp-center.hidden {
+  opacity: 0;
+}
+#mp-center small {
+  display: block;
+  font-size: 13px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.7);
+  margin-top: 4px;
+}
+
+/* Death: the screen dims red until the respawn */
+#mp-death {
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+  background: radial-gradient(ellipse at center, rgba(120, 0, 0, 0.15) 0%, rgba(90, 0, 0, 0.55) 100%);
+  transition: opacity 0.3s;
+}
+#mp-death.hidden {
+  opacity: 0;
+}
+
+/* --- Scoreboard (hold ` or P) --- */
+#mp-score {
+  position: fixed;
+  top: 50%;
+  left: 50%;
+  transform: translate(-50%, -50%);
+  z-index: 45;
+  width: min(520px, calc(100vw - 32px));
+  max-height: calc(100vh - 32px);
+  overflow-y: auto;
+  background: rgba(20, 20, 30, 0.95);
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  border-radius: 16px;
+  padding: 20px 24px;
+  color: white;
+  pointer-events: none;
+}
+#mp-score.hidden {
+  display: none;
+}
+#mp-score h2 {
+  font-size: 16px;
+  font-weight: 600;
+  margin-bottom: 10px;
+}
+#mp-score h3 {
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  text-transform: uppercase;
+  color: rgba(255, 255, 255, 0.5);
+  margin: 16px 0 6px;
+}
+#mp-score table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+#mp-score th {
+  text-align: left;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 11px;
+  padding: 4px 6px;
+}
+#mp-score td {
+  padding: 5px 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.07);
+}
+#mp-score .num {
+  text-align: right;
+  width: 64px;
+}
+#mp-score tr.me td {
+  font-weight: 700;
+}
+#mp-score .empty {
+  color: rgba(255, 255, 255, 0.45);
+  font-size: 13px;
+}
+
+/* --- Name tags over remote players --- */
+#mp-tags {
+  position: fixed;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+  overflow: hidden;
+}
+.mp-tag {
+  position: absolute;
+  left: 0;
+  top: 0;
+  color: white;
+  font-size: 12px;
+  font-weight: 600;
+  background: rgba(0, 0, 0, 0.5);
+  border-radius: 6px;
+  padding: 2px 8px;
+  white-space: nowrap;
+  will-change: transform;
+}
+.mp-tag.dead {
+  opacity: 0.45;
+}
+
+@media (pointer: coarse), (max-width: 768px) {
+  #mp-corner {
+    top: 8px;
+    left: 8px;
+    padding: 6px 10px;
+  }
+  #mp-corner .mp-keyhint {
+    display: none;
+  }
+  #mp-feed {
+    top: 8px;
+    right: 8px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #mp-lobby,
+  .mp-feed-item {
+    animation: none;
+  }
+}

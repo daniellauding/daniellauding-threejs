@@ -28,3 +28,6 @@ test-output
 
 # Embed bundle (npm run build:embed)
 dist-embed
+
+# PartyKit local dev state (npx partykit dev)
+.partykit

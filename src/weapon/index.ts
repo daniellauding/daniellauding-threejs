@@ -105,6 +105,14 @@ function reachWithClavicle(clav: THREE.Object3D | undefined, arm: THREE.Object3D
   rotateWorld(clav, _qi)
 }
 
+/** Lets another module (multiplayer) add things to shoot at and hear about every shot */
+export interface ShotHook {
+  collect(list: THREE.Object3D[]): void
+  /** true when the hit object is the hook's: the weapon then only shows the impact */
+  claims(obj: THREE.Object3D): boolean
+  fired(muzzle: THREE.Vector3, end: THREE.Vector3, hit: THREE.Object3D | null): void
+}
+
 interface WeaponDeps {
   character: Character
   interactions: InteractionManager
@@ -161,6 +169,7 @@ export class Weapon {
   private fireBtn: HTMLButtonElement | null = null
   private crosshair: HTMLElement | null = null
   private hitMarkT = 0
+  shotHook: ShotHook | null = null
 
   constructor(deps: WeaponDeps) {
     this.deps = deps
@@ -240,6 +249,7 @@ export class Weapon {
     const list = this.hitList
     list.length = 0
     this.targets.collectAlive(list)
+    this.shotHook?.collect(list)
     for (const o of sceneObjects) list.push(o)
     for (const it of this.deps.interactions.items) if (!it.isActive && it.model) list.push(it.model)
     list.push(ground)
@@ -274,8 +284,11 @@ export class Weapon {
         this.targets.shatter(target, hit.point, this.raycaster.ray.direction)
         this.effects.impact(hit.point, _n, null)
         this.hitMarkT = 0.18
+      } else if (this.shotHook?.claims(hit.object)) {
+        this.effects.impact(hit.point, _n, null)
+        this.hitMarkT = 0.18
       } else {
-        const prop = this.deps.interactions.items.find((it) => it.model && isAncestor(it.model, hit.object))
+        const prop =this.deps.interactions.items.find((it) => it.model && isAncestor(it.model, hit.object))
         const body = prop ? propFor(prop) : undefined
         if (body) {
           // a loose prop gets knocked along the shot
@@ -287,6 +300,7 @@ export class Weapon {
         }
       }
     }
+    this.shotHook?.fired(muzzle, end, hit?.object ?? null)
     if (this.ammo === 0) this.reload()
     this.writeHud()
     return true

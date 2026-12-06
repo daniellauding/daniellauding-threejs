@@ -15,6 +15,7 @@ import { initMenu } from './ui/menu'
 import { initKeyboard, toggleFpsMode, isAiming, cancelAim, isFpsMode, cam, keys, actionHooks } from './input/keyboard'
 import { props } from './props'
 import { initTouch } from './input/touch'
+import { initTouchAim } from './input/touchAim'
 import { initGamepad } from './input/gamepad'
 import { initLoop, startLoop } from './loop'
 import { switchEnvironment, envState } from './environment'
@@ -236,6 +237,7 @@ weapon.react = (obj, dir, strength) => arsenal.physics.hit(obj, dir, strength)
 }
 initKeyboard({ player, character, interactions, interactionAnims, handleInteraction, throwHeld, shoot: () => weapon.shoot(), reload: () => weapon.reload() })
 initTouch()
+initTouchAim()
 initGamepad()
 initEmotePanel({ triggerEmote })
 initChat({ character, player, triggerEmote, toggleFpsMode })

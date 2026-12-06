@@ -702,3 +702,13 @@ body {
     animation: none;
   }
 }
+
+/* --- Touch: AIM + 1P/3P above the ammo panel while a weapon is out --- */
+#touch-aim { position: fixed; right: 16px; bottom: 170px; z-index: 30; display: flex; flex-direction: column; gap: 10px; }
+#touch-aim.hidden { display: none; }
+#touch-aim .ta-btn {
+  width: 60px; height: 60px; border-radius: 50%;
+  border: 1px solid rgba(255, 255, 255, 0.25); background: rgba(20, 20, 26, 0.72); backdrop-filter: blur(8px);
+  color: #fff; font: 700 13px/1 system-ui, sans-serif; letter-spacing: .06em; touch-action: manipulation;
+}
+#touch-aim .ta-btn.on { background: rgba(255, 196, 90, 0.9); color: #1a1a1a; border-color: transparent; }

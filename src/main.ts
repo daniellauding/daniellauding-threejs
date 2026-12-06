@@ -25,6 +25,7 @@ import { Arsenal } from './weapon/arsenal'
 import { initTps, tpsApi } from './tps'
 import { multiplayerHost } from './net/enabled'
 import { MAPS, initMaps, switchMap, leaveMap, currentMap, onMapChange, mapCommand, mapDebug, loadMapDef } from './maps'
+import { readCustomMap } from './maps/custom'
 
 // --- Player state ---
 const player = {
@@ -323,7 +324,12 @@ const gameLoaded = character.load(scene, {
 
   // ?map=arena1 starts on a map (offline; multiplayer follows the server)
   const startMap = new URLSearchParams(location.search).get('map')
-  if (startMap && !multiplayerHost()) await switchMap(startMap)
+  if (startMap === 'custom' && !multiplayerHost()) {
+    // ?map=custom: the map editor's draft ("Play this map", src/maps/custom.ts)
+    const def = readCustomMap()
+    if (def) await loadMapDef(def)
+    else addChatMessage('* No editor map to play (open /editor.html and press Play)', 'system-msg')
+  } else if (startMap && !multiplayerHost()) await switchMap(startMap)
 }).catch((err) => {
   loadingEl.textContent = 'Failed to load model'
   console.error(err)

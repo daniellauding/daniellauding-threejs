@@ -15,6 +15,7 @@ menuEl.innerHTML = `
     <button class="menu-btn" data-action="env-city">City</button>
     <div class="menu-divider"></div>
     <div class="menu-maps"></div>
+    <a class="menu-btn menu-editor" href="/editor.html" hidden>Map editor</a>
     <div class="menu-divider"></div>
     <button class="menu-btn" data-action="help">Controls Help</button>
   </div>
@@ -65,6 +66,12 @@ export function initMenu(deps: MenuDeps) {
     mark(maps.current())
     maps.onChange(mark)
   } else mapsEl.previousElementSibling?.remove()
+
+  // Map editor link: opt-in on the published site (local dev, ?editor, or once the editor has been opened here)
+  const editorLink = menuEl.querySelector('.menu-editor') as HTMLElement
+  let editorOptIn = /^(localhost|127\.|192\.168\.|10\.)/.test(location.hostname) || new URLSearchParams(location.search).has('editor')
+  try { editorOptIn ||= localStorage.getItem('gubbe-editor:seen') === '1' } catch { /* storage blocked */ }
+  editorLink.hidden = !deps.maps || !editorOptIn
 
   // Menu button clicks
   menuEl.addEventListener('click', (e) => {

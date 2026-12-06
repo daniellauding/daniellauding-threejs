@@ -24,6 +24,7 @@ import { Weapon } from './weapon'
 import { Arsenal } from './weapon/arsenal'
 import { initTps, tpsApi } from './tps'
 import { multiplayerHost } from './net/enabled'
+import { MAPS, initMaps, switchMap, leaveMap, currentMap, onMapChange, mapCommand, mapDebug, loadMapDef } from './maps'
 
 // --- Player state ---
 const player = {
@@ -241,7 +242,18 @@ initTouchAim()
 initGamepad()
 initEmotePanel({ triggerEmote })
 initChat({ character, player, triggerEmote, toggleFpsMode })
-initMenu({ switchEnvironment })
+// --- Maps (src/maps, MAPS.md): /map <id>, the Esc menu, ?map=<id>; the server's choice in multiplayer ---
+initMaps({
+  player, character, interactions, state: interactionState, arsenal,
+  stable: () => tpsApi.stable, mount: () => tpsApi.mount, release: handleInteraction,
+  say: (m) => addChatMessage(m, 'system-msg'), multiplayer: !!multiplayerHost(),
+})
+addChatCommand(mapCommand)
+// environments are the playground's skins: picking one goes back to the playground first
+initMenu({
+  switchEnvironment: (env) => { leaveMap(); switchEnvironment(env) },
+  maps: { list: MAPS, current: currentMap, switchTo: (id) => void switchMap(id), onChange: onMapChange },
+})
 // Third-person layer: sprint/slide/mantle, mount, camera rig (after the weapon: it gates shots)
 initTps({ player, character, interactions, state: interactionState, weapon, say: (m) => addChatMessage(m, 'system-msg') })
 
@@ -308,6 +320,10 @@ const gameLoaded = character.load(scene, {
 
   loadingEl.remove()
   console.log('Character + objects loaded!')
+
+  // ?map=arena1 starts on a map (offline; multiplayer follows the server)
+  const startMap = new URLSearchParams(location.search).get('map')
+  if (startMap && !multiplayerHost()) await switchMap(startMap)
 }).catch((err) => {
   loadingEl.textContent = 'Failed to load model'
   console.error(err)
@@ -337,7 +353,7 @@ document.addEventListener('keydown', (e) => {
 
 // --- Test hook (?test=1): read-only access for the screenshot/QA scripts ---
 if (new URLSearchParams(location.search).has('test')) {
-  ;(window as unknown as { __game: unknown }).__game = { THREE, scene, camera, player, character, interactions, interactionState, handleInteraction, throwHeld, cam, keys, props, toggleFpsMode, weapon, tps: tpsApi, arsenal, bots }
+  ;(window as unknown as { __game: unknown }).__game = { THREE, scene, camera, player, character, interactions, interactionState, handleInteraction, throwHeld, cam, keys, props, toggleFpsMode, weapon, tps: tpsApi, arsenal, bots, renderer, maps: { switchMap, currentMap, loadDef: loadMapDef, debug: mapDebug } }
 }
 
 // --- Start the game loop ---

@@ -67,7 +67,7 @@ export function handleChatCommand(text: string): boolean {
   }
 
   if (cmd === '/help') {
-    addChatMessage('Commands: /say, /yell, ' + EMOTES.map(e => e.command).join(', ') + ', /stop, /fps', 'system-msg')
+    addChatMessage('Commands: /say, /yell, ' + EMOTES.map(e => e.command).join(', ') + ', /stop, /fps, /map', 'system-msg')
     return true
   }
 

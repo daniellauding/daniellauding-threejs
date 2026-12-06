@@ -2,16 +2,18 @@ import * as THREE from 'three'
 import { mapHooks } from '../maps/hooks'
 import { scene } from '../scene'
 import { cam } from '../input/keyboard'
-import { addChatMessage, isChatActive, setChatSender } from '../ui/chat'
+import { addChatCommand, addChatMessage, isChatActive, setChatSender } from '../ui/chat'
 import { Lobby } from '../ui/lobby'
 import { MpHud } from '../ui/mpHud'
 import { NetClient } from './client'
 import { isLocalHost } from './transport'
-import { characterDef, tintedMaterial } from './characters'
+import { characterDef, lookFor, tintedMaterial } from './characters'
 import { AvatarFactory, RemotePlayers } from './remote'
 import { getSnapshot, placePlayer, type LocalRefs } from './snapshot'
-import { SNAPSHOT_HZ, type PlayerInfo, type ServerMsg, type TopEntry } from './protocol'
+import { SNAPSHOT_HZ, FEATURE_VOTES, type MapModeWire, type PlayerInfo, type ServerMsg, type TopEntry } from './protocol'
 import { WEAPONS } from '../weapon/defs'
+import { MAPS } from '../maps'
+import { TEAM_NAMES } from '../ui/mpHud'
 
 /**
  * Game sync: lobby → connection → remote players, shots, frags, chat, HUD.
@@ -82,12 +84,22 @@ class Session {
   private spawning = false
   /** the server knows weapons 2 (machinegun, rockets, grenades) */
   private features = 0
+  /** maps (features ≥ 2): ffa or teams, the map loading now, when the map rotates */
+  private mode: MapModeWire = 'ffa'
+  private mapId = 'playground'
+  private mapReady: Promise<unknown> = Promise.resolve()
+  private mapLoading = false
+  private roundEndsAt = 0
+  private roundOver: { until: number; next: string } | null = null
+  private character: string
+  private originals = new Map<THREE.SkinnedMesh, THREE.Material>()
   private _o = new THREE.Vector3()
   private _e = new THREE.Vector3()
 
   constructor(d: MultiplayerDeps, name: string, character: string, spectator: boolean) {
     this.d = d
     this.spectator = spectator
+    this.character = character
     const rifleItem = d.interactions.items.find((it) => it.config.name === 'Rifle' && !it.config.carry)
     const attached = d.interactions.items.filter((it) => it.isActive && it.config.type === 'hold' && it.model).map((it) => it.model!)
     const factory = new AvatarFactory(d.character, attached, rifleItem?.model ?? null)
@@ -145,6 +157,8 @@ class Session {
       this.client.send({ t: 'chat', text })
       return true
     })
+    // map votes and room roles (servers with features ≥ 3): /yes, /no, /admin, /kick, /rotation
+    addChatCommand((text) => this.roomCommand(text))
 
     document.addEventListener('keydown', (e) => this.onKey(e, true), true)
     document.addEventListener('keyup', (e) => this.onKey(e, false), true)
@@ -166,20 +180,86 @@ class Session {
         this.selfId = m.id
         this.top = m.top
         this.features = m.f ?? 0
-        mapHooks.onServerMap?.(typeof m.map === 'string' ? m.map : 'playground')
+        mapHooks.requestMap = this.features >= FEATURE_VOTES ? (id) => this.requestMap(id) : null
+        this.mode = m.mode === 'teams' ? 'teams' : 'ffa'
+        this.roundEndsAt = typeof m.left === 'number' ? performance.now() + m.left : 0
+        this.roundOver = null
+        this.loadMap(typeof m.map === 'string' ? m.map : 'playground')
         this.d.weapon.arsenal?.health.fromServer(m.self.hp)
         this.remotes.clear()
         this.players.clear()
-        for (const p of m.players) { this.players.set(p.id, p); this.remotes.add(p) }
+        for (const p of m.players) { this.players.set(p.id, p); this.remotes.add(p, this.lookOf(p)); this.remotes.map.get(p.id)?.setCrown(!!(p.host || p.admin)) }
         this.players.set(m.id, m.self)
+        this.hud.hideVote()
+        this.applyOwnTeam()
         if (!this.spectator) void this.spawn(m.spawn, m.yaw)
         addChatMessage(this.spectator ? '* Spectating. Space: next player' : '* You are in the arena. Railgun: one shot, one frag.', 'system-msg')
         break
       }
       case 'join':
         this.players.set(m.player.id, m.player)
-        this.remotes.add(m.player)
+        this.remotes.add(m.player, this.lookOf(m.player))
+        this.remotes.map.get(m.player.id)?.setCrown(!!(m.player.host || m.player.admin))
         break
+      case 'room': {
+        // who hosts, who is an admin, whether the maps rotate
+        const admins = new Set(m.admins)
+        for (const p of this.players.values()) {
+          p.host = p.id === m.host || undefined
+          p.admin = admins.has(p.id) || undefined
+          if (!p.host) delete p.host
+          if (!p.admin) delete p.admin
+          this.remotes.map.get(p.id)?.setCrown(!!(p.host || p.admin))
+        }
+        this.roundEndsAt = typeof m.left === 'number' ? performance.now() + m.left : 0
+        break
+      }
+      case 'vote': {
+        const by = this.players.get(m.by)?.name ?? 'Someone'
+        const name = MAPS.find((e) => e.id === m.map)?.name ?? m.map
+        if (m.phase === 'end') {
+          this.hud.hideVote()
+          addChatMessage(`* Vote ${m.pass ? 'passed' : 'failed'}: ${name} (${m.yes} yes, ${m.no} no)`, 'system-msg')
+          break
+        }
+        if (m.phase === 'start') addChatMessage(`* ${by} wants ${name}: /yes or /no (${Math.round(m.ms / 1000)} s)`, 'system-msg')
+        if (this.spectator) break
+        this.hud.showVote(`${m.by === this.selfId ? 'You want' : `${by} wants`} ${name} · ${m.yes} yes, ${m.no} no`, m.ms, m.mine, (yes) => this.castVote(yes))
+        break
+      }
+      case 'map': {
+        // the room moved on: load the new map (respawns follow), teams for this map
+        this.mode = m.mode === 'teams' ? 'teams' : 'ffa'
+        this.roundEndsAt = typeof m.left === 'number' ? performance.now() + m.left : 0
+        this.roundOver = null
+        const teams = new Map(m.teams ?? [])
+        for (const p of this.players.values()) {
+          const t = teams.get(p.id)
+          if (t) p.team = t
+          else delete p.team
+          p.frags = 0
+          p.deaths = 0
+          if (p.id !== this.selfId) this.remotes.restyle(p, this.lookOf(p))
+        }
+        this.applyOwnTeam()
+        this.loadMap(m.map)
+        this.hud.showScore(false)
+        const name = MAPS.find((e) => e.id === m.map)?.name ?? m.map
+        const mine = this.players.get(this.selfId)?.team
+        this.hud.message(name, mine ? `You are ${TEAM_NAMES[mine]}` : 'Free for all', 2600)
+        break
+      }
+      case 'round': {
+        // scoreboard up until the next map
+        this.roundOver = { until: performance.now() + m.ms, next: m.next }
+        this.hud.renderScore([...this.players.values()], this.top, this.selfId, this.scoreOpts())
+        this.hud.showScore(true)
+        const next = MAPS.find((e) => e.id === m.next)?.name ?? m.next
+        const won = m.score ? (m.score.a === m.score.b ? 'A draw' : `${TEAM_NAMES[m.score.a > m.score.b ? 'a' : 'b']} wins`) : ''
+        this.hud.message('Round over', [won, `Next: ${next}`].filter(Boolean).join(' · '), Math.min(m.ms, 4000))
+        setTimeout(() => { if (this.roundOver && performance.now() >= this.roundOver.until - 50) this.hud.showScore(false) }, m.ms + 100)
+        break
+      }
       case 'leave':
         this.players.delete(m.id)
         this.remotes.remove(m.id)
@@ -229,14 +309,25 @@ class Session {
           this.respawnLocal()
           this.d.weapon.arsenal?.health.reset()
           this.d.weapon.arsenal?.resetLoadout()
-          placePlayer(this.d, m.p, m.yaw)
+          if (!this.mapLoading) placePlayer(this.d, m.p, m.yaw)
+          else {
+            // a new map is loading: put him there once it is in (no snapshots meanwhile)
+            this.spawning = true
+            void this.mapReady.then(() => { placePlayer(this.d, m.p, m.yaw); this.spawning = false })
+          }
         } else this.remotes.map.get(m.id)?.teleport(m.p, m.yaw)
         break
       }
       case 'score': {
         for (const s of m.players) {
           const p = this.players.get(s.id)
-          if (p) { p.frags = s.frags; p.deaths = s.deaths; p.ping = s.ping }
+          if (!p) continue
+          p.frags = s.frags; p.deaths = s.deaths; p.ping = s.ping
+          if (s.team && s.team !== p.team) {
+            p.team = s.team
+            if (p.id === this.selfId) this.applyOwnTeam()
+            else this.remotes.restyle(p, this.lookOf(p))
+          }
         }
         this.top = m.top
         break
@@ -249,27 +340,108 @@ class Session {
         break
       case 'error':
         addChatMessage(`* ${m.msg}`, 'system-msg')
+        // kicked: stay out (no reconnecting); a reload comes back
+        if (m.code === 'kicked') { this.hud.hideVote(); this.client.close() }
         break
     }
-    if (m.t === 'join' || m.t === 'leave' || m.t === 'welcome' || m.t === 'score' || m.t === 'kill') this.refreshHud()
+    if (m.t === 'join' || m.t === 'leave' || m.t === 'welcome' || m.t === 'score' || m.t === 'kill' || m.t === 'map') this.refreshHud()
   }
 
-  /** Spawn: rifle in hand, then to the server's spawn point */
+  /** Spawn: rifle in hand, then (once the room's map is in) to the server's spawn point */
   private async spawn(p: [number, number, number], yaw: number) {
     const { weapon, interactions, player } = this.d
     const rifle = interactions.items.find((it) => it.config.name === 'Rifle' && !it.config.carry)
+    this.spawning = true
+    // the map first: loading it moves him to one of its spawns, which must not happen mid-pickup
+    if (this.mapLoading) await this.mapReady
     if (!weapon.holding && rifle?.model && !interactions.activeItem) {
       // stand on the rifle so it is the nearest item, then pick it up as G would
-      // (no snapshots meanwhile: nobody should see him at the rifle)
-      this.spawning = true
+      // (no snapshots meanwhile: nobody should see him at the rifle). The rifle lies
+      // on the playground: a loaded map's physics wait meanwhile
+      mapHooks.paused = true
       player.position.copy(rifle.model.position).setY(0)
       await nextFrame()
       await nextFrame()
       // the rifle is in his hand once this returns its promise; the hold pose loads after
       if (interactions.nearestItem === rifle && !interactions.activeItem) void this.d.handleInteraction()
-      this.spawning = false
+      mapHooks.paused = false
     }
     placePlayer(this.d, p, yaw)
+    this.spawning = false
+  }
+
+  // ---------- map votes and room roles (features ≥ 3) ----------
+
+  private requestMap(id: string) {
+    if (!this.client.connected) return false
+    if (this.spectator) { addChatMessage('* Spectators cannot change the map', 'system-msg'); return true }
+    this.client.send({ t: 'mapreq', map: id })
+    return true
+  }
+
+  private castVote(yes: boolean) {
+    if (!this.client.connected) return
+    this.client.send({ t: 'vote', yes })
+  }
+
+  private roomCommand(text: string): boolean {
+    const m = text.trim().match(/^\/(yes|no|admin|kick|rotation)(?:\s+(.+))?$/i)
+    if (!m) return false
+    if (this.features < FEATURE_VOTES || !this.client.connected) {
+      addChatMessage('* This arena server does not take votes or admin commands', 'system-msg')
+      return true
+    }
+    const cmd = m[1].toLowerCase()
+    const arg = (m[2] ?? '').trim()
+    if (cmd === 'yes' || cmd === 'no') this.castVote(cmd === 'yes')
+    else if (cmd === 'admin') {
+      if (!arg) addChatMessage('* /admin <secret>', 'system-msg')
+      else this.client.send({ t: 'admin', secret: arg })
+    } else if (cmd === 'kick') {
+      if (!arg) addChatMessage('* /kick <name>', 'system-msg')
+      else this.client.send({ t: 'kick', name: arg })
+    } else {
+      const on = /^on$/i.test(arg) ? true : /^off$/i.test(arg) ? false : null
+      if (on === null) addChatMessage('* /rotation on or /rotation off', 'system-msg')
+      else this.client.send({ t: 'rotation', on })
+    }
+    return true
+  }
+
+  // ---------- maps and teams (features ≥ 2) ----------
+
+  /** Load the room's map (src/maps); respawns wait for it */
+  private loadMap(id: string) {
+    this.mapId = id
+    const pr = Promise.resolve(mapHooks.onServerMap?.(id)).catch(() => {})
+    this.mapLoading = true
+    this.mapReady = pr
+    void pr.then(() => { if (this.mapReady === pr) this.mapLoading = false })
+  }
+
+  /** How a player is drawn: in the team's colour on team maps */
+  private lookOf(p: PlayerInfo) {
+    return lookFor(p.character, this.mode === 'teams' ? p.team : null)
+  }
+
+  /** The local player's team: his colour, and trap respawns on its spawns */
+  private applyOwnTeam() {
+    const me = this.players.get(this.selfId)
+    const team = this.mode === 'teams' ? me?.team ?? null : null
+    mapHooks.localTeam = team
+    if (!this.spectator) this.wear(lookFor(this.character, team))
+  }
+
+  private scoreOpts() {
+    const name = MAPS.find((e) => e.id === this.mapId)?.name ?? this.mapId
+    const ro = this.roundOver
+    if (ro) {
+      const next = MAPS.find((e) => e.id === ro.next)?.name ?? ro.next
+      return { mode: this.mode, title: 'Round over', note: `${name} · next: ${next}` }
+    }
+    const left = this.roundEndsAt ? Math.max(0, this.roundEndsAt - performance.now()) : 0
+    const note = this.roundEndsAt ? `${name} · next map in ${Math.floor(left / 60000)}:${String(Math.floor(left / 1000) % 60).padStart(2, '0')}` : undefined
+    return { mode: this.mode, note: this.features >= 2 && this.mapId !== 'playground' ? note ?? name : note }
   }
 
   // ---------- death / respawn ----------
@@ -341,7 +513,7 @@ class Session {
   private onKey(e: KeyboardEvent, down: boolean) {
     if (isChatActive()) return
     if (SCORE_KEYS.has(e.code)) {
-      if (down && !e.repeat) this.hud.renderScore([...this.players.values()], this.top, this.selfId)
+      if (down && !e.repeat) this.hud.renderScore([...this.players.values()], this.top, this.selfId, this.scoreOpts())
       this.hud.showScore(down)
       return
     }
@@ -357,23 +529,27 @@ class Session {
   }
 
   private refreshHud() {
-    this.hud.setCorner([...this.players.values()], this.selfId, this.online)
-    if (this.hud.scoreOpen) this.hud.renderScore([...this.players.values()], this.top, this.selfId)
+    this.hud.setCorner([...this.players.values()], this.selfId, this.online, { mode: this.mode })
+    if (this.hud.scoreOpen) this.hud.renderScore([...this.players.values()], this.top, this.selfId, this.scoreOpts())
   }
 
   // ---------- local body ----------
-  /** Colour variant on the local model (its own material: first person hides it) */
+  /** Colour variant on the local model (its own material: first person hides it); team maps change it */
   private wear(characterId: string) {
     const def = characterDef(characterId)
-    if (!def.tint) return
+    if (!def.tint && !this.originals.size) return
     this.d.character.model?.traverse((o) => {
       const mesh = o as THREE.SkinnedMesh
       if (!mesh.isSkinnedMesh || Array.isArray(mesh.material)) return
+      if (!this.originals.has(mesh)) this.originals.set(mesh, mesh.material)
+      const base = this.originals.get(mesh)!
       const old = mesh.material
-      const m = tintedMaterial(old, def.tint!)
+      const m = def.tint ? tintedMaterial(base, def.tint) : base
+      if (m === old) return
       m.colorWrite = old.colorWrite
       m.depthWrite = old.depthWrite
       mesh.material = m
+      if (old !== base) old.dispose()
     })
   }
 

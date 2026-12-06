@@ -14,10 +14,20 @@ export const PROTOCOL_VERSION = 1
 /**
  * Additive features on top of v1 (old clients and servers simply ignore the new
  * messages, so no version bump): 1 = weapons 2 (machinegun bullets, rockets and
- * grenades with server-side splash). The client sends `f` in hello, the server
- * answers with its own in welcome; the new messages are only sent when both have it.
+ * grenades with server-side splash), 2 = maps (the room's map rotates: `map` and
+ * `round` messages, per-map spawns and bounds, teams on team maps). The client
+ * sends `f` in hello, the server answers with its own in welcome; the new
+ * messages are only sent when both have it. 3 = map votes and room roles (`mapreq`,
+ * `vote`, `admin`, `kick`, `rotation` from the client; `vote` and `room` from the server).
  */
-export const PROTOCOL_FEATURES = 1
+export const PROTOCOL_FEATURES = 3
+/** Feature level that brings map rotation and teams */
+export const FEATURE_MAPS = 2
+/** Feature level that brings map votes, the host and admins */
+export const FEATURE_VOTES = 3
+/** A map vote lasts this long; a player may start one this often */
+export const VOTE_MS = 20000
+export const VOTE_COOLDOWN_MS = 60000
 
 // ---- rates and rules (the server is the authority on the rules) ----
 /** Client snapshot send rate and server state broadcast rate (Hz) */
@@ -90,7 +100,15 @@ export interface PlayerInfo {
   ping: number
   hp: number
   alive: boolean
+  /** team maps (features ≥ 2): 'a' or 'b'; absent in free-for-all */
+  team?: 'a' | 'b'
+  /** features ≥ 3: the room's host (the oldest player; may switch maps, kick, turn rotation on/off) */
+  host?: boolean
+  /** features ≥ 3: an admin (gave the server's admin secret): the host's powers */
+  admin?: boolean
 }
+
+export type MapModeWire = 'ffa' | 'teams'
 
 export interface TopEntry {
   name: string
@@ -116,11 +134,30 @@ export type ClientMsg =
   | { t: 'proj'; w: 'rl' | 'gr'; o: V3; v: V3 }
   /** weapons 2: one of my rockets/grenades went off here (the server works out the splash) */
   | { t: 'boom'; w: 'rl' | 'gr'; p: V3 }
+  /** features 3: switch the map (alone or as host/admin: at once; else it starts a vote) */
+  | { t: 'mapreq'; map: string }
+  /** features 3: my vote in the running map vote */
+  | { t: 'vote'; yes: boolean }
+  /** features 3: become an admin with the server's secret */
+  | { t: 'admin'; secret: string }
+  /** features 3: host/admin: kick a player by name */
+  | { t: 'kick'; name: string }
+  /** features 3: host/admin: map rotation on or off */
+  | { t: 'rotation'; on: boolean }
 
 // ---- server → client ----
 export type ServerMsg =
   /** map: the room's map id (src/maps; absent from older servers = 'playground'). Lets the server rotate maps later */
-  | { t: 'welcome'; v: number; id: string; self: PlayerInfo; spawn: V3; yaw: number; players: PlayerInfo[]; top: TopEntry[]; f?: number; map?: string }
+  | { t: 'welcome'; v: number; id: string; self: PlayerInfo; spawn: V3; yaw: number; players: PlayerInfo[]; top: TopEntry[]; f?: number; map?: string
+      /** features ≥ 2: ffa or teams, and ms until the map rotates (absent: it does not) */
+      mode?: MapModeWire; left?: number }
+  /**
+   * features ≥ 2: the room moved to another map. Load it; `respawn`s for everyone
+   * follow at once (spawns on the new map). teams: everyone's team for this map
+   */
+  | { t: 'map'; map: string; mode: MapModeWire; teams?: Array<[string, 'a' | 'b']>; left?: number }
+  /** features ≥ 2: the round is over (no damage until the next map); the scoreboard stays up `ms` */
+  | { t: 'round'; phase: 'end'; ms: number; next: string; mode: MapModeWire; score?: { a: number; b: number } }
   | { t: 'join'; player: PlayerInfo }
   | { t: 'leave'; id: string; reason: 'left' | 'timeout' | 'kicked' }
   /** batched snapshots, server time in ms */
@@ -132,11 +169,18 @@ export type ServerMsg =
   | { t: 'proj'; id: string; w: 'rl' | 'gr'; o: V3; v: V3 }
   | { t: 'boom'; id: string; w: 'rl' | 'gr'; p: V3 }
   | { t: 'respawn'; id: string; p: V3; yaw: number }
-  | { t: 'score'; players: Array<Pick<PlayerInfo, 'id' | 'frags' | 'deaths' | 'ping'>>; top: TopEntry[] }
+  | { t: 'score'; players: Array<Pick<PlayerInfo, 'id' | 'frags' | 'deaths' | 'ping' | 'team'>>; top: TopEntry[] }
   | { t: 'chat'; id: string; name: string; text: string }
   | { t: 'sys'; text: string }
   | { t: 'pong'; c: number }
-  | { t: 'error'; code: 'version' | 'full' | 'rate' | 'bad'; msg: string }
+  | { t: 'error'; code: 'version' | 'full' | 'rate' | 'bad' | 'kicked'; msg: string }
+  /**
+   * features 3: a map vote started / changed / ended. by: who asked (id), voters: players who
+   * may vote, mine: what this client voted (absent: not yet), pass: on the end
+   */
+  | { t: 'vote'; phase: 'start' | 'update' | 'end'; id: number; by: string; map: string; ms: number; yes: number; no: number; voters: number; mine?: boolean; pass?: boolean }
+  /** features 3: the room's roles and rotation (on every change, and after welcome) */
+  | { t: 'room'; host: string | null; admins: string[]; rotation: boolean; left?: number }
 
 // ---- parsing / sanitising (used on both ends; never trust the other side) ----
 const num = (x: unknown, lo: number, hi: number, d = 0) =>
@@ -212,6 +256,20 @@ export function parseClientMsg(raw: string): ClientMsg | null {
     case 'boom':
       if (o.w !== 'rl' && o.w !== 'gr') return null
       return { t: 'boom', w: o.w, p: v3(o.p, 1000) }
+    case 'mapreq': {
+      const map = typeof o.map === 'string' ? o.map.toLowerCase().slice(0, 32) : ''
+      return /^[a-z0-9-]{1,32}$/.test(map) ? { t: 'mapreq', map } : null
+    }
+    case 'vote':
+      return typeof o.yes === 'boolean' ? { t: 'vote', yes: o.yes } : null
+    case 'admin':
+      return typeof o.secret === 'string' && o.secret.length <= 128 ? { t: 'admin', secret: o.secret } : null
+    case 'kick': {
+      const name = cleanText(o.name, NAME_MAX)
+      return name ? { t: 'kick', name } : null
+    }
+    case 'rotation':
+      return typeof o.on === 'boolean' ? { t: 'rotation', on: o.on } : null
   }
   return null
 }

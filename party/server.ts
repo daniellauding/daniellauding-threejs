@@ -7,11 +7,21 @@
  *   npx wrangler deploy                          → daniellauding-arena.<subdomain>.workers.dev
  */
 import { routePartykitRequest, Server, type Connection } from 'partyserver'
-import { Arena } from './arena.ts'
+import { Arena, configFromEnv } from './arena.ts'
 import { SNAPSHOT_HZ, type ServerMsg, type TopEntry } from '../src/net/protocol.ts'
 
 interface Env {
   Main: DurableObjectNamespace<ArenaServer>
+  /** Map rotation (optional, NET.md): "arena1,outpost"; unset = the playground, as before */
+  MAP_ROTATION?: string
+  /** Round length in seconds (default 600) */
+  MAP_ROUND_S?: string
+  /** End a round at this many frags (player, or team on team maps; default off) */
+  MAP_ROUND_FRAGS?: string
+  /** End-of-round scoreboard in seconds (default 10) */
+  MAP_END_S?: string
+  /** `/admin <secret>` (a wrangler secret; unset: only the room's host has admin powers) */
+  ARENA_ADMIN_SECRET?: string
 }
 
 const TOP_KEY = 'top'
@@ -32,7 +42,7 @@ export class ArenaServer extends Server<Env> {
     close: (id) => { try { this.getConnection(id)?.close() } catch { /* already gone */ } },
     loadTop: async () => (await this.ctx.storage.get<TopEntry[]>(TOP_KEY)) ?? [],
     saveTop: (top) => this.ctx.storage.put(TOP_KEY, top),
-  })
+  }, configFromEnv(this.env as unknown as Record<string, unknown>))
   private timer: ReturnType<typeof setInterval> | null = null
 
   async onStart() {
@@ -62,7 +72,8 @@ export class ArenaServer extends Server<Env> {
   /** GET https://<host>/parties/main/arena → who's on and the top list (lobby counter, a future site widget) */
   async onRequest() {
     const players = [...this.arena.players.values()].filter((p) => p.joined).map((p) => ({ name: p.info.name, frags: p.info.frags }))
-    return Response.json({ online: players.length, players, top: this.arena.top })
+    const left = this.arena.roundLeft(Date.now())
+    return Response.json({ online: players.length, players, top: this.arena.top, map: this.arena.map, mode: this.arena.mode, rotation: left !== undefined, ...(left !== undefined ? { left } : {}) })
   }
 
   private tick() {

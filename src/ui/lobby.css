@@ -355,6 +355,97 @@
 .mp-tag.dead {
   opacity: 0.45;
 }
+/* the room's host / admins: a crown on the name tag */
+.mp-tag.host::before {
+  content: '\265B\00a0';
+  color: #ffd25a;
+}
+/* map vote toast */
+#mp-vote {
+  position: fixed;
+  top: 64px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 14;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  max-width: calc(100vw - 32px);
+  padding: 8px 12px;
+  border-radius: 10px;
+  background: rgba(14, 14, 22, 0.86);
+  color: white;
+  font-size: 14px;
+  pointer-events: auto;
+}
+#mp-vote.hidden {
+  display: none;
+}
+#mp-vote .mp-vote-text {
+  flex: 1 1 auto;
+}
+#mp-vote button {
+  min-width: 52px;
+  min-height: 36px;
+  border: 0;
+  border-radius: 8px;
+  font-weight: 700;
+  color: white;
+  cursor: pointer;
+}
+#mp-vote .yes {
+  background: #2f8f4f;
+}
+#mp-vote .no {
+  background: #9a3b34;
+}
+#mp-vote button[aria-pressed='true'] {
+  outline: 2px solid white;
+}
+#mp-vote button:focus-visible {
+  outline: 3px solid #ffd25a;
+}
+/* team maps: corner score, scoreboard headings (Orange = teamA, Blue = teamB) */
+.mp-teams {
+  display: flex;
+  gap: 6px;
+  margin: 4px 0 2px;
+}
+.mp-team {
+  padding: 1px 7px;
+  border-radius: 5px;
+  font-weight: 700;
+  color: white;
+}
+.mp-team.team-a,
+.mp-team-head.team-a {
+  background: rgba(176, 82, 32, 0.85);
+}
+.mp-team.team-b,
+.mp-team-head.team-b {
+  background: rgba(31, 98, 168, 0.85);
+}
+.mp-team.mine {
+  outline: 2px solid rgba(255, 255, 255, 0.85);
+}
+.mp-team-head {
+  display: flex;
+  justify-content: space-between;
+  padding: 4px 8px;
+  border-radius: 6px;
+  color: white;
+}
+.mp-note {
+  margin: -4px 0 8px;
+  opacity: 0.85;
+}
+/* team maps: the tag in the team's colour (src/maps palette teamA / teamB) */
+.mp-tag.team-a {
+  background: rgba(176, 82, 32, 0.85);
+}
+.mp-tag.team-b {
+  background: rgba(31, 98, 168, 0.85);
+}
 
 @media (pointer: coarse), (max-width: 768px) {
   #mp-corner {

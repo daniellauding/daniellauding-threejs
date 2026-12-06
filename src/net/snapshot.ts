@@ -5,6 +5,7 @@ import type { Weapon } from '../weapon'
 import { camera } from '../scene'
 import { cam, isAiming, isFpsMode } from '../input/keyboard'
 import type { Snapshot } from './protocol'
+import { mountState } from '../tps/state'
 
 /**
  * Adapter between the local player and the wire snapshot. It reads the game's
@@ -28,7 +29,8 @@ export function getSnapshot(r: LocalRefs): Snapshot {
   const holding = weapon.holding
   // the rifle is raised in first person, while aiming, or just after a shot (he faces the crosshair)
   const raised = holding && (isFpsMode() || !cam.thirdPerson || isAiming() || weapon.facesCamera())
-  const mount = interactionState.isRiding
+  // on a horse (X-summoned or one standing in the arena): others draw a horse under him
+  const mount = mountState.phase === 'mounted' ? 'Horse' : interactionState.isRiding
     ? interactionState.ridingItem?.config.name ?? ''
     : interactionState.isSitting ? interactions.activeItem?.config.name ?? '' : ''
   const state = character.currentState

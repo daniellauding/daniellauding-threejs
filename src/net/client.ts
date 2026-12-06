@@ -3,7 +3,7 @@
  * hands parsed server messages to the game layer.
  */
 import { connectTransport, partyUrl, type Transport } from './transport'
-import { PROTOCOL_VERSION, parseServerMsg, type ClientMsg, type ServerMsg } from './protocol'
+import { PROTOCOL_VERSION, PROTOCOL_FEATURES, parseServerMsg, type ClientMsg, type ServerMsg } from './protocol'
 
 export interface NetClientOptions {
   host: string
@@ -41,7 +41,7 @@ export class NetClient {
     o.onStatus('connecting')
     this.t = connectTransport(partyUrl(o.host, o.room, this.id), {
       open: () => {
-        this.send({ t: 'hello', v: PROTOCOL_VERSION, name: o.name, character: o.character, spectator: o.spectator })
+        this.send({ t: 'hello', v: PROTOCOL_VERSION, name: o.name, character: o.character, spectator: o.spectator, f: PROTOCOL_FEATURES })
         this.ping()
         this.pingTimer ??= setInterval(() => this.ping(), PING_MS)
         o.onStatus('online')

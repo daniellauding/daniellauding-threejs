@@ -60,9 +60,9 @@ export class MpHud {
     this.corner.append(el('div', 'mp-keyhint', 'Hold ` or P: scores'))
   }
 
-  killFeed(killer: string, victim: string, mine: boolean) {
+  killFeed(killer: string, victim: string, mine: boolean, weapon = 'RAIL') {
     const item = el('div', `mp-feed-item${mine ? ' me' : ''}`)
-    item.append(killer, el('span', 'weapon', 'RAIL'), victim)
+    item.append(killer, el('span', 'weapon', weapon), victim)
     this.feed.prepend(item)
     while (this.feed.children.length > 5) this.feed.lastElementChild?.remove()
     setTimeout(() => { item.style.opacity = '0'; setTimeout(() => item.remove(), 500) }, 5000)

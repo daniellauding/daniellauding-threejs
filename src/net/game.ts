@@ -10,6 +10,7 @@ import { characterDef, tintedMaterial } from './characters'
 import { AvatarFactory, RemotePlayers } from './remote'
 import { getSnapshot, placePlayer, type LocalRefs } from './snapshot'
 import { SNAPSHOT_HZ, type PlayerInfo, type ServerMsg, type TopEntry } from './protocol'
+import { WEAPONS } from '../weapon/defs'
 
 /**
  * Game sync: lobby → connection → remote players, shots, frags, chat, HUD.
@@ -78,6 +79,10 @@ class Session {
   /** spectating: index into the players being followed (-1 = free camera) */
   private follow = -1
   private spawning = false
+  /** the server knows weapons 2 (machinegun, rockets, grenades) */
+  private features = 0
+  private _o = new THREE.Vector3()
+  private _e = new THREE.Vector3()
 
   constructor(d: MultiplayerDeps, name: string, character: string, spectator: boolean) {
     this.d = d
@@ -113,6 +118,26 @@ class Session {
         const target = hit ? this.remotes.byHitbox(hit) : undefined
         this.client.send({ t: 'shot', o: v3(muzzle), e: v3(end), hit: target?.info.id })
       },
+      // weapons 2 (only with a server that knows them; otherwise they stay local)
+      bullet: (w, muzzle, end, hit) => {
+        if (w !== 'mg' || this.spectator || this.dead || !this.client.connected || this.features < 1) return
+        const target = hit ? this.remotes.byHitbox(hit) : undefined
+        this.client.send({ t: 'fire', w: 'mg', o: v3(muzzle), e: v3(end), hit: target?.info.id })
+      },
+      launched: (w, origin, vel) => {
+        if ((w !== 'rl' && w !== 'gr') || this.spectator || this.dead || !this.client.connected || this.features < 1) return
+        this.client.send({ t: 'proj', w, o: v3(origin), v: v3(vel) })
+      },
+      exploded: (w, at) => {
+        if ((w !== 'rl' && w !== 'gr') || this.spectator || !this.client.connected || this.features < 1) return
+        this.client.send({ t: 'boom', w, p: v3(at) })
+      },
+    }
+    // health: the server owns it while playing online
+    const arsenal = d.weapon.arsenal
+    if (arsenal) {
+      arsenal.spectator = spectator
+      arsenal.health.server = !spectator
     }
     setChatSender((text) => {
       if (!this.client.connected) return false
@@ -139,6 +164,8 @@ class Session {
       case 'welcome': {
         this.selfId = m.id
         this.top = m.top
+        this.features = m.f ?? 0
+        this.d.weapon.arsenal?.health.fromServer(m.self.hp)
         this.remotes.clear()
         this.players.clear()
         for (const p of m.players) { this.players.set(p.id, p); this.remotes.add(p) }
@@ -161,21 +188,35 @@ class Session {
       case 'shot':
         this.remotes.shot(m.id, m.o, m.e)
         break
+      case 'fire': {
+        const r = this.remotes.map.get(m.id)
+        const o = this._o.fromArray(m.o)
+        if (r?.rifle) { const mz = r.muzzle(this._e); if (mz.distanceTo(o) < 2.5) o.copy(mz) }
+        this.d.weapon.arsenal?.remoteBullet(o, this._e.fromArray(m.e))
+        break
+      }
+      case 'proj':
+        this.d.weapon.arsenal?.remoteProjectile(m.id, m.w, this._o.fromArray(m.o), this._e.fromArray(m.v))
+        break
+      case 'boom':
+        this.d.weapon.arsenal?.remoteExplosion(m.id, m.w, this._o.fromArray(m.p))
+        break
       case 'hp': {
         const p = this.players.get(m.id)
         if (p) p.hp = m.hp
+        if (m.id === this.selfId) this.d.weapon.arsenal?.health.fromServer(m.hp, this.players.get(m.by)?.name ?? '')
         break
       }
       case 'kill': {
         const killer = this.players.get(m.killer)
         const victim = this.players.get(m.victim)
-        if (killer) killer.frags++
+        if (killer && m.killer !== m.victim) killer.frags++
         if (victim) { victim.deaths++; victim.alive = false; victim.hp = 0 }
         const kn = killer?.name || 'Someone'
         const vn = victim?.name || 'someone'
         const mine = m.killer === this.selfId || m.victim === this.selfId
-        this.hud.killFeed(kn, vn, mine)
-        if (m.killer === this.selfId) this.hud.message(`You fragged ${vn}`)
+        this.hud.killFeed(kn, vn, mine, WEAPONS[m.weapon]?.short ?? 'RAIL')
+        if (m.killer === this.selfId && m.victim !== this.selfId) this.hud.message(`You fragged ${vn}`)
         if (m.victim === this.selfId) this.die(kn)
         break
       }
@@ -184,6 +225,8 @@ class Session {
         if (p) { p.alive = true; p.hp = 100 }
         if (m.id === this.selfId) {
           this.respawnLocal()
+          this.d.weapon.arsenal?.health.reset()
+          this.d.weapon.arsenal?.resetLoadout()
           placePlayer(this.d, m.p, m.yaw)
         } else this.remotes.map.get(m.id)?.teleport(m.p, m.yaw)
         break

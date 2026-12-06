@@ -9,6 +9,8 @@ import { CHARACTER_HEIGHT } from '../constants'
 import { camera } from '../scene'
 import { twoBoneIK } from '../me/ik'
 import { buildSkateboard } from '../models/skateboard'
+import { buildHorse, animateHorse, type Horse } from '../tps/horse'
+import { RIDER_Y } from '../tps/mount'
 import type { ShotEffects } from '../weapon/effects'
 import { characterDef, tintedMaterial } from './characters'
 import { INTERP_DELAY_MS, type PlayerInfo, type Snapshot } from './protocol'
@@ -100,6 +102,9 @@ export class AvatarFactory {
       rifle.userData = {}
       this.rifle = rifle.clone(true)
       rifle.userData = ud
+      // weapons 2: the other weapons' models hang on the local rifle; others see the rifle itself
+      this.rifle.getObjectByName('w2-holder')?.removeFromParent()
+      this.rifle.traverse((o) => { o.visible = true })
       this.rifleScale = rifle.getWorldScale(new THREE.Vector3()).x
     } else {
       this.rifle = null
@@ -202,6 +207,10 @@ export class RemotePlayer {
   readonly rifle: THREE.Object3D | null = null
   private mount: THREE.Object3D | null = null
   private mountName = ''
+  /** on a horse (summoned or placed): the horse under them, gait from their speed */
+  private horse: Horse | null = null
+  private gait = 0
+  private clock = 0
   private raise = 0
   private factory: AvatarFactory
   readonly tag: HTMLDivElement
@@ -299,12 +308,20 @@ export class RemotePlayer {
 
     this.root.position.copy(this.pos)
     this.model.rotation.y = this.yaw
-    if (this.mount) {
+    if (this.horse) {
+      this.clock += dt
+      this.gait += dt * (3 + this.speed * 0.55)
+      this.horse.root.position.copy(this.pos)
+      this.horse.root.rotation.y = this.yaw
+      animateHorse(this.horse, this.gait, this.pos.y < 0.05 ? this.speed : 0, this.clock)
+      // up on the saddle
+      this.root.position.y += RIDER_Y + this.horse.body.position.y
+    } else if (this.mount) {
       this.mount.position.set(this.pos.x, Math.max(this.pos.y - 0.125, 0), this.pos.z)
       this.mount.rotation.set(0, this.yaw, 0)
     }
     // rifle held under a layered state: legs from the state, upper body from the rifle clip
-    const layered = this.weapon > 0 && LAYERED.has(this.anim) && this.info.alive
+    const layered = this.weapon > 0 && LAYERED.has(this.anim) && this.info.alive && !this.horse
     const key = `${this.anim}${layered ? ':lower' : ''}`
     if (key !== this.wantKey) {
       this.wantKey = key
@@ -350,6 +367,12 @@ export class RemotePlayer {
     if (name === this.mountName) return
     this.mountName = name
     if (this.mount) { this.mount.removeFromParent(); this.mount = null }
+    if (this.horse) { this.horse.root.removeFromParent(); this.horse = null }
+    if (name === 'Horse') {
+      this.horse = buildHorse()
+      this.root.parent?.add(this.horse.root)
+      return
+    }
     // Skateboard: a board under the feet. Other mounts (seats, future vehicles): the
     // rider's own pose shows it; add their models here.
     if (name === 'Skateboard') {
@@ -362,7 +385,8 @@ export class RemotePlayer {
   private poseRifle(dt: number) {
     const r = this.rifle
     if (!r) return
-    const holding = this.weapon > 0 && this.info.alive && this.root.visible
+    // on a horse the rifle is holstered
+    const holding = this.weapon > 0 && this.info.alive && this.root.visible && !this.horse
     r.visible = holding
     const bb = this.bones
     if (!holding || !bb.RightArm || !bb.RightHand || !bb.LeftArm) return
@@ -428,6 +452,7 @@ export class RemotePlayer {
     this.root.removeFromParent()
     this.rifle?.removeFromParent()
     this.mount?.removeFromParent()
+    this.horse?.root.removeFromParent()
     this.hitbox.geometry.dispose()
     ;(this.hitbox.material as THREE.Material).dispose()
     this.tag.remove()

@@ -35,6 +35,9 @@ Client → server
 | `shot` | `o` muzzle, `e` end point, `hit?` target id | each railgun shot |
 | `chat` | `text` (≤ 140) | Enter + text without `/` |
 | `ping` | `c` client time, `rtt` last measured | every 2 s |
+| `fire` | `w:'mg'`, `o`, `e`, `hit?` | each machinegun bullet (features ≥ 1) |
+| `proj` | `w:'rl'\|'gr'`, `o` muzzle, `v` velocity | a rocket/grenade leaves the hand (features ≥ 1) |
+| `boom` | `w`, `p` where it went off | the owner's rocket/grenade exploded (features ≥ 1) |
 
 Server → client
 
@@ -44,7 +47,8 @@ Server → client
 | `join` / `leave` | `player` / `id, reason` | others come and go (`reason`: left, timeout) |
 | `state` | `time, list: [id, Snapshot][]` | 15 Hz, everyone's latest snapshot in one frame |
 | `shot` | `id, o, e` | relayed to everyone but the shooter |
-| `hp` / `kill` | `id, hp, by` / `killer, victim, weapon` | a hit the server accepted |
+| `fire` / `proj` / `boom` | `id` + the client's fields | relayed to everyone but the shooter (draw tracers, flying projectiles, the blast; push yourself away from it) |
+| `hp` / `kill` | `id, hp, by` / `killer, victim, weapon` (`rail`, `mg`, `rl`, `gr`) | a hit the server accepted |
 | `respawn` | `id, p, yaw` | 2 s after a death, at the spawn point farthest from the living |
 | `score` | `players: {id, frags, deaths, ping}[], top` | 1 Hz and right after a frag |
 | `chat` / `sys` | `id, name, text` / `text` | chat, joins, leaves |
@@ -53,6 +57,22 @@ Server → client
 Snapshot: `p` feet position, `v` velocity, `y` body yaw, `pt` aim pitch, `a` anim state
 (`idle|walk|run|jump|crouchIdle|crouchWalk|prone|emote:/cmd`), `w` weapon (0 none, 1 held,
 2 raised), `m` mount name (`Skateboard`, `Chair` or empty).
+
+### Weapons 2 (additive, still v1)
+
+`PROTOCOL_FEATURES` (now 1) goes in `hello.f` and comes back in `welcome.f`. Old clients
+and servers ignore the new messages, so nothing breaks either way; a client only sends
+`fire`/`proj`/`boom` when the server said `f ≥ 1` (otherwise the other weapons are local only).
+
+- Machinegun `fire`: 8 damage, same origin/range/line checks as the railgun, ≥ 63 ms apart,
+  magazine 40 refilled by a 1.26 s pause.
+- `proj` registers a projectile (rockets ≥ 640 ms apart, grenades ≥ 560 ms, origin within 4 m
+  of the shooter); a `boom` must match one of the shooter's from the last 6 s within its reach
+  (rockets 126 m, grenades 45 m). The server then works out the splash itself from everyone's
+  last snapshot (chest height): rockets 4 m / 90 damage, grenades 3.6 m / 80, falling off
+  linearly; your own splash × 0.35. Dying from your own splash is a death without a frag.
+- Knockback stays client-side (movement is the client's): each client pushes itself away
+  from a `boom` it sees.
 
 ## Rules and rates
 
@@ -77,7 +97,9 @@ Snapshot: `p` feet position, `v` velocity, `y` body yaw, `pt` aim pitch, `a` ani
 
 - Hold `` ` `` or `P`: scoreboard (touch: tap the counter top left).
 - Spectate: Space cycles free camera → each player.
-- You spawn with the railgun in hand; G drops it as before.
+- You spawn with the railgun in hand; G drops it as before. Pickups on the map give the
+  other weapons (1–4, Q last); a respawn puts you back to the railgun alone.
+- Health in the bottom HUD is the server's number.
 
 ## Run locally
 

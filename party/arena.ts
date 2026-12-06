@@ -8,8 +8,10 @@
 import {
   PROTOCOL_VERSION, MAX_HP, RAIL_DAMAGE, RESPAWN_MS, TIMEOUT_MS, TOP_LIST_SIZE, WORLD_RADIUS,
   RAIL_RANGE, RAIL_COOLDOWN_MS, RAIL_MAG, RAIL_RELOAD_MS, SPAWNS, NAME_MAX,
+  PROTOCOL_FEATURES, MG_DAMAGE, MG_COOLDOWN_MS, MG_MAG, MG_RELOAD_MS, ROCKET_COOLDOWN_MS, GRENADE_COOLDOWN_MS,
+  SPLASH, SELF_SPLASH,
   parseClientMsg, cleanText,
-  type ClientMsg, type ServerMsg, type Snapshot, type PlayerInfo, type TopEntry,
+  type ClientMsg, type ServerMsg, type Snapshot, type PlayerInfo, type TopEntry, type KillWeapon,
 } from '../src/net/protocol.ts'
 
 export interface ArenaIO {
@@ -53,6 +55,12 @@ interface P {
   deadPos: [number, number, number] | null
   /** when this connection started (identifies the session in the top list) */
   sessionAt: number
+  // weapons 2
+  lastMg: number
+  mgAmmo: number
+  lastProj: { rl: number; gr: number }
+  /** rockets/grenades in flight: a boom must match one */
+  pending: Array<{ w: 'rl' | 'gr'; o: number[]; at: number }>
 }
 
 const dist3 = (a: ArrayLike<number>, b: ArrayLike<number>) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
@@ -91,6 +99,7 @@ export class Arena {
       snap: null, snapAt: now, lastSeen: now, joined: false,
       budget: MSG_BUDGET, budgetAt: now, lastChat: 0,
       lastShot: 0, ammo: RAIL_MAG, respawnAt: 0, deadPos: null, sessionAt: now,
+      lastMg: 0, mgAmmo: MG_MAG, lastProj: { rl: 0, gr: 0 }, pending: [],
     })
   }
 
@@ -139,7 +148,7 @@ export class Arena {
         }
         this.io.send(id, {
           t: 'welcome', v: PROTOCOL_VERSION, id, self: { ...p.info }, spawn, yaw,
-          players: this.list().filter((x) => x.id !== id), top: this.top,
+          players: this.list().filter((x) => x.id !== id), top: this.top, f: PROTOCOL_FEATURES,
         })
         this.io.broadcast({ t: 'join', player: p.info }, [id])
         this.io.broadcast({ t: 'sys', text: `${p.info.name} ${p.info.spectator ? 'is watching' : 'entered the arena'}` })
@@ -190,6 +199,51 @@ export class Arena {
         if (msg.hit) this.tryHit(p, msg.hit, msg.o, msg.e, now)
         return
       }
+      case 'fire': {
+        // machinegun bullet: same checks as the railgun, its own rate and magazine
+        if (p.info.spectator || !p.info.alive || !p.snap) return
+        const gap = now - p.lastMg
+        if (gap < MG_COOLDOWN_MS * 0.7) return
+        if (gap >= MG_RELOAD_MS * 0.9) p.mgAmmo = MG_MAG
+        if (p.mgAmmo <= 0) return
+        p.mgAmmo--
+        p.lastMg = now
+        if (dist3(msg.o, p.snap.p) > ORIGIN_SLACK) return
+        const len = dist3(msg.o, msg.e)
+        if (len > RAIL_RANGE + 2) {
+          const k = RAIL_RANGE / len
+          msg.e = [msg.o[0] + (msg.e[0] - msg.o[0]) * k, msg.o[1] + (msg.e[1] - msg.o[1]) * k, msg.o[2] + (msg.e[2] - msg.o[2]) * k]
+        }
+        this.io.broadcast({ t: 'fire', id, w: 'mg', o: msg.o, e: msg.e }, [id])
+        if (msg.hit) this.tryHit(p, msg.hit, msg.o, msg.e, now, MG_DAMAGE, 'mg')
+        return
+      }
+      case 'proj': {
+        if (p.info.spectator || !p.info.alive || !p.snap) return
+        if (now - p.lastProj[msg.w] < (msg.w === 'rl' ? ROCKET_COOLDOWN_MS : GRENADE_COOLDOWN_MS) * 0.8) return
+        if (dist3(msg.o, p.snap.p) > ORIGIN_SLACK) return
+        p.lastProj[msg.w] = now
+        p.pending.push({ w: msg.w, o: msg.o, at: now })
+        if (p.pending.length > 8) p.pending.shift()
+        this.io.broadcast({ t: 'proj', id, w: msg.w, o: msg.o, v: msg.v }, [id])
+        return
+      }
+      case 'boom': {
+        // it must be one of the shooter's projectiles, recent, and within its reach
+        const s = SPLASH[msg.w]
+        const i = p.pending.findIndex((q) => q.w === msg.w && now - q.at < 6000 && dist3(q.o, msg.p) <= s.reach)
+        if (i < 0) return
+        p.pending.splice(i, 1)
+        this.io.broadcast({ t: 'boom', id, w: msg.w, p: msg.p }, [id])
+        for (const t of [...this.players.values()]) {
+          if (!t.joined || t.info.spectator || !t.info.alive || !t.snap) continue
+          const d = dist3([t.snap.p[0], t.snap.p[1] + 0.9, t.snap.p[2]], msg.p)
+          if (d >= s.radius) continue
+          const dmg = Math.round(s.damage * (1 - d / s.radius) * (t === p ? SELF_SPLASH : 1))
+          if (dmg > 0) this.damage(t, dmg, p, msg.w, now)
+        }
+        return
+      }
       case 'chat': {
         if (now - p.lastChat < CHAT_GAP_MS) return
         p.lastChat = now
@@ -204,7 +258,7 @@ export class Arena {
     }
   }
 
-  private tryHit(shooter: P, targetId: string, o: number[], e: number[], now: number) {
+  private tryHit(shooter: P, targetId: string, o: number[], e: number[], now: number, damage = RAIL_DAMAGE, weapon: KillWeapon = 'rail') {
     const t = this.players.get(targetId)
     if (!t || t === shooter || !t.joined || t.info.spectator || !t.info.alive || !t.snap) return
     // some part of the target's body (shins, chest, head) must be near the shot line
@@ -214,16 +268,22 @@ export class Arena {
     const slack = Math.min(LINE_SLACK + Math.hypot(t.snap.v[0], t.snap.v[2]) * LAG_S, 4.5)
     if (miss > slack) return
     if (dist3(o, feet) > RAIL_RANGE + 2) return
-    t.info.hp = Math.max(0, t.info.hp - RAIL_DAMAGE)
+    this.damage(t, damage, shooter, weapon, now)
+  }
+
+  /** hp down, and a frag at 0 (your own splash: a death, no frag) */
+  private damage(t: P, amount: number, shooter: P, weapon: KillWeapon, now: number) {
+    if (!t.snap) return
+    t.info.hp = Math.max(0, t.info.hp - amount)
     this.io.broadcast({ t: 'hp', id: t.info.id, hp: t.info.hp, by: shooter.info.id })
     if (t.info.hp > 0) return
     t.info.alive = false
     t.info.deaths++
     t.deadPos = [...t.snap.p]
     t.respawnAt = now + RESPAWN_MS
-    shooter.info.frags++
+    if (t !== shooter) shooter.info.frags++
     this.topDirty = true
-    this.io.broadcast({ t: 'kill', killer: shooter.info.id, victim: t.info.id, weapon: 'rail' })
+    this.io.broadcast({ t: 'kill', killer: shooter.info.id, victim: t.info.id, weapon })
     this.lastScore = 0 // push the scoreboard on the next tick
   }
 
@@ -255,6 +315,8 @@ export class Arena {
         p.respawnAt = 0
         p.deadPos = null
         p.ammo = RAIL_MAG
+        p.mgAmmo = MG_MAG
+        p.pending.length = 0
         if (p.snap) { p.snap.p = [...spawn]; p.snap.v = [0, 0, 0]; p.snap.y = yaw; p.snap.a = 'idle' }
         p.snapAt = now
         this.io.broadcast({ t: 'respawn', id: p.info.id, p: spawn, yaw })

@@ -232,8 +232,8 @@ export function initKeyboard(deps: KeyboardDeps) {
   // Left- or right-drag = orbit camera. In FPS mode: mouse always aims.
   canvas.addEventListener('mousemove', (e) => {
     if (isLeftMouseDown) leftDragDist += Math.abs(e.movementX) + Math.abs(e.movementY)
-    const isFpsLocked = fpsMode && document.pointerLockElement === canvas
-    if (!isRightMouseDown && !isLeftMouseDown && !isFpsLocked) return
+    // In FPS the mouse always looks around, locked or not: zooming in by scroll can't take the lock
+    if (!isRightMouseDown && !isLeftMouseDown && !fpsMode) return
     if (aiming && !fpsMode) return
     // first person (FPS or zoomed in): mouse up = look up; third person: orbit as before
     lookBy(e.movementX, e.movementY, 'yaw')

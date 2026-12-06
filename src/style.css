@@ -631,6 +631,10 @@ body {
   pointer-events: none;
   transition: opacity 0.2s;
 }
+@media (pointer: coarse) {
+  #interact-prompt { pointer-events: auto; cursor: pointer; padding: 12px 24px; min-height: 44px; touch-action: manipulation; }
+  #interact-prompt.hidden { pointer-events: none; }
+}
 #interact-prompt.hidden {
   opacity: 0;
 }

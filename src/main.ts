@@ -196,6 +196,11 @@ function throwHeld() {
 const weapon = new Weapon({ character, interactions, player })
 
 // --- Wire up modules (keydown order matters: keyboard → emote panel → chat → menu) ---
+// Touch: tapping the "Tap to pick up / drop" prompt does what G does
+{
+  const pr = document.getElementById('interact-prompt')
+  pr?.addEventListener('pointerdown', (e) => { if (pr.classList.contains('hidden')) return; e.preventDefault(); e.stopPropagation(); void handleInteraction() })
+}
 initKeyboard({ player, character, interactions, interactionAnims, handleInteraction, throwHeld, shoot: () => weapon.shoot(), reload: () => weapon.reload() })
 initTouch()
 initGamepad()

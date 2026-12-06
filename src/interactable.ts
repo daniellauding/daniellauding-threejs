@@ -187,6 +187,8 @@ export class Interactable {
 /**
  * Manages all interactable objects in the scene
  */
+const COARSE = matchMedia('(pointer: coarse)')
+
 export class InteractionManager {
   items: Interactable[] = []
   nearestItem: Interactable | null = null
@@ -199,6 +201,7 @@ export class InteractionManager {
     this.promptEl = document.createElement('div')
     this.promptEl.id = 'interact-prompt'
     this.promptEl.className = 'hidden'
+    this.promptEl.setAttribute('role', 'button')
     document.body.appendChild(this.promptEl)
   }
 
@@ -225,8 +228,14 @@ export class InteractionManager {
     }
 
     // Show/hide prompt (only write to DOM on change)
-    if (this.nearestItem && !this.activeItem) {
-      const text = this.nearestItem.config.promptText || 'Press G'
+    // Touch: the prompt itself is the button (there is no G key), also for letting go again
+    const touch = COARSE.matches
+    const holding = touch && this.activeItem && this.activeItem.config.name !== 'Rifle'
+    if ((this.nearestItem && !this.activeItem) || holding) {
+      const raw = holding
+        ? (this.activeItem!.config.type === 'sit' ? 'Tap to stand up' : this.activeItem!.config.type === 'ride' ? 'Tap to get off' : 'Tap to drop')
+        : (this.nearestItem!.config.promptText || 'Press G')
+      const text = touch ? raw.replace(/^Press G to/, 'Tap to') : raw
       if (text !== this.lastPromptText) {
         this.promptEl.textContent = text
         this.lastPromptText = text

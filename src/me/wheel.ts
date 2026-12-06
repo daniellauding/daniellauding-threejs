@@ -1,14 +1,22 @@
 import type { Me } from './me'
 import type { Lang } from './hints'
 
-type Emote = 'dance' | 'coffee' | 'sit' | 'lean' | 'sleep'
+export type WheelItem = 'dance' | 'coffee' | 'wave' | 'look' | 'lie' | 'sideLie' | 'handstand' | 'sit' | 'lean' | 'sleep' | 'window' | 'view'
+type Emote = WheelItem
 
 const ITEMS: [Emote, string, string, string][] = [
   ['dance', '💃', 'Dansa', 'Dance'],
   ['coffee', '☕', 'Kaffe', 'Coffee'],
+  ['wave', '👋', 'Vinka', 'Wave'],
+  ['look', '👀', 'Titta hit', 'Look here'],
+  ['lie', '🛌', 'Ligg ner', 'Lie down'],
+  ['sideLie', '🧘', 'Ligg på sidan', 'Lie on your side'],
+  ['handstand', '🤸', 'Handstående', 'Handstand'],
   ['sit', '🪑', 'Sätt dig', 'Sit down'],
   ['lean', '😌', 'Luta dig bakåt', 'Lean back'],
   ['sleep', '😴', 'Sov', 'Sleep'],
+  ['window', '🪟', 'Öppna fönstret', 'Open the window'],
+  ['view', '🌅', 'Utsikt på/av', 'View on/off'],
 ]
 
 /**
@@ -23,6 +31,8 @@ export class EmoteWheel {
   private me: Me
   private lang: Lang
   private anchor: () => [number, number]
+  /** Picks that are not his own emotes (window, view) go here */
+  onRoom: (item: 'window' | 'view') => void = () => {}
 
   constructor(me: Me, lang: Lang, anchor: () => [number, number]) {
     this.me = me
@@ -37,16 +47,18 @@ export class EmoteWheel {
 
   /** Chair emotes are hidden where there is no chair (strip) */
   private visibleItems() {
-    return this.me.chairOn ? this.items : this.items.filter(([k]) => k === 'dance' || k === 'coffee')
+    const chair = new Set<Emote>(['sit', 'lean', 'sleep', 'window', 'view'])
+    return this.me.chairOn ? this.items : this.items.filter(([k]) => !chair.has(k))
   }
 
   toggle() {
     if (this.open) return this.close()
     const items = this.visibleItems()
     const n = items.length
-    const r = n <= 2 ? 72 : 92
-    // few items: an arc above his head (the strip sits at the bottom of the window)
-    const angle = (i: number) => (n <= 2 ? -Math.PI / 2 + (i - (n - 1) / 2) * 1.2 : -Math.PI / 2 + (i * Math.PI * 2) / n)
+    const arc = !this.me.chairOn
+    const r = arc ? 112 : n > 9 ? 124 : 100
+    // strip (sits at the bottom of the window): an arc above his head; otherwise a ring
+    const angle = (i: number) => (arc ? -Math.PI / 2 + (i - (n - 1) / 2) * 0.5 : -Math.PI / 2 + (i * Math.PI * 2) / n)
     this.el.innerHTML =
       items
         .map(([, icon, sv, en], i) => {
@@ -59,7 +71,7 @@ export class EmoteWheel {
     // keep the whole ring inside the window
     const m = r + 36
     x = Math.min(Math.max(x, m), innerWidth - m)
-    y = Math.min(Math.max(y, m), innerHeight - (n <= 2 ? 40 : m))
+    y = Math.min(Math.max(y, m), innerHeight - (arc ? 40 : m))
     this.el.style.left = `${Math.round(x)}px`
     this.el.style.top = `${Math.round(y)}px`
     this.el.hidden = false
@@ -75,7 +87,9 @@ export class EmoteWheel {
   pick(i: number) {
     const it = this.visibleItems()[i]
     this.close()
-    if (it) this.me.emote(it[0])
+    if (!it) return
+    if (it[0] === 'window' || it[0] === 'view') this.onRoom(it[0])
+    else this.me.emote(it[0])
   }
 
   private onClick = (e: MouseEvent) => {

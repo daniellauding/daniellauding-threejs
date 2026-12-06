@@ -123,6 +123,11 @@ export class Typing {
     }
   }
 
+  /** Right hand is (mostly) on the mouse */
+  get onMouse() {
+    return this.mouseW > 0.5
+  }
+
   /** Tests: put the right hand on the mouse for `sec` seconds from `clock` */
   mouseNow(clock: number, sec = 3) {
     this.mouseUntil = clock + sec
@@ -179,7 +184,7 @@ export function waveArm(av: Avatar, w: number, t: number) {
  * Leaning back (replaces Sit_Hands_on_Head_Lean_Back – hands behind the head
  * lift the arms above the shoulders): spine reclines, hands rest on the thighs.
  */
-export function recline(av: Avatar, w: number, amount = 0.32) {
+export function recline(av: Avatar, w: number, amount = 0.32, sides: readonly ('Left' | 'Right')[] = ['Left', 'Right']) {
   if (w < 0.002) return
   basis(av)
   const low = av.bones.Spine02
@@ -192,6 +197,7 @@ export function recline(av: Avatar, w: number, amount = 0.32) {
   if (!hips) return
   hips.getWorldPosition(_a)
   for (const [s, side] of [['Left', -1], ['Right', 1]] as const) {
+    if (!sides.includes(s)) continue
     const up = av.bones[`${s}Arm`]
     const mid = av.bones[`${s}ForeArm`]
     const end = av.bones[`${s}Hand`]
@@ -205,3 +211,154 @@ export function recline(av: Avatar, w: number, amount = 0.32) {
   }
 }
 const _left = new THREE.Vector3()
+
+const _cam = new THREE.Vector3()
+const _hd = new THREE.Vector3()
+const _bf = new THREE.Vector3()
+const _ax = new THREE.Vector3()
+const _fl2 = new THREE.Vector3()
+const planted: THREE.Vector3[] = []
+
+/**
+ * Stand tall (on top of Idle, which stands wide and slightly hunched):
+ * hips and spine eased towards the upright bind pose, feet drawn in under
+ * the hips with leg IK so they stay planted.
+ */
+export function standTall(av: Avatar, w: number) {
+  if (w < 0.002) return
+  for (const n of ['Spine02', 'Spine01', 'Spine', 'neck'] as const) {
+    const b = av.bones[n]
+    const q = b && av.bindQ.get(b)
+    if (b && q) b.quaternion.slerp(q, w * 0.7)
+  }
+  av.root.updateMatrixWorld(true)
+  basis(av)
+  // knees: lift the body until the legs are nearly straight (feet stay on the floor)
+  const lu = av.bones.LeftUpLeg, ll = av.bones.LeftLeg, lf = av.bones.LeftFoot
+  if (lu && ll && lf) {
+    lu.getWorldPosition(_a)
+    ll.getWorldPosition(_b)
+    lf.getWorldPosition(_fl2)
+    const len = _a.distanceTo(_b) + _b.distanceTo(_fl2)
+    const lift = Math.max(0, len * 0.97 - (_a.y - _fl2.y))
+    if (lift > 0) {
+      const feet = [av.bones.LeftFoot, av.bones.RightFoot].map((f) => f!.getWorldPosition(new THREE.Vector3()))
+      av.root.position.y += lift * w
+      av.root.updateMatrixWorld(true)
+      planted.splice(0, 2, ...feet)
+    } else planted.length = 0
+  }
+  for (const s of ['Left', 'Right'] as const) {
+    const up = av.bones[`${s}UpLeg`]
+    const mid = av.bones[`${s}Leg`]
+    const end = av.bones[`${s}Foot`]
+    if (!up || !mid || !end) continue
+    up.getWorldPosition(_a)
+    end.getWorldPosition(_fl2)
+    if (planted.length === 2) _fl2.copy(planted[s === 'Left' ? 0 : 1])
+    // foot straight under the hip joint, a touch outwards, on the floor where it was
+    const side = s === 'Left' ? -1 : 1
+    _t.set(_a.x, _fl2.y, _a.z).addScaledVector(_rt, side * 0.03).addScaledVector(_fw, 0.02)
+    _t.lerp(_fl2, 1 - w)
+    mid.getWorldPosition(_b)
+    _b.addScaledVector(_fw, 0.3)
+    twoBoneIK(up, mid, end, _t, 1, _b)
+  }
+}
+
+/**
+ * Turn neck + head towards a world point, at most `max` radians away from
+ * where the body faces (split between neck and head).
+ */
+/**
+ * Relaxed arms for the tall stance: Idle hangs the hands against the thighs
+ * (reads as holding the trousers). Hands a hand's width out from the legs and
+ * a little forward, elbows softly bent and pointing back-out.
+ */
+export function relaxArms(av: Avatar, w: number) {
+  if (w < 0.002) return
+  basis(av)
+  av.torsoUp(_up)
+  for (const s of ['Left', 'Right'] as const) {
+    const up = av.bones[`${s}Arm`]
+    const mid = av.bones[`${s}ForeArm`]
+    const end = av.bones[`${s}Hand`]
+    if (!up || !mid || !end) continue
+    const side = s === 'Left' ? -1 : 1
+    up.getWorldPosition(_a)
+    _t.copy(_a).addScaledVector(_up, -0.5).addScaledVector(_rt, side * 0.11).addScaledVector(_fw, 0.07)
+    _b.copy(_a).addScaledVector(_up, -0.28).addScaledVector(_rt, side * 0.1).addScaledVector(_fw, -0.12)
+    twoBoneIK(up, mid, end, _t, w, _b)
+    end.quaternion.slerp(bindLocal(av, end as THREE.Bone), w * 0.5)
+    end.updateMatrixWorld(true)
+  }
+}
+
+export function lookAt(av: Avatar, target: THREE.Vector3, w: number, max = Math.PI / 3) {
+  if (w < 0.002) return
+  const head = av.bones.Head
+  const neck = av.bones.neck
+  if (!head) return
+  head.getWorldPosition(_hd)
+  _cam.subVectors(target, _hd).normalize()
+  basis(av)
+  _bf.copy(_fw)
+  const ang = Math.acos(THREE.MathUtils.clamp(_bf.dot(_cam), -1, 1))
+  if (ang < 1e-4) return
+  _ax.crossVectors(_bf, _cam).normalize()
+  const a = Math.min(ang, max) * w
+  if (neck) rotateWorld(neck, _q.setFromAxisAngle(_ax, a * 0.45))
+  rotateWorld(head, _q.setFromAxisAngle(_ax, a * 0.55))
+}
+
+/** A small white mug like the one on the desk, for the drink clips */
+export function makeMug() {
+  const g = new THREE.Group()
+  const mat = new THREE.MeshStandardMaterial({ color: 0xf4f2f7, roughness: 0.35 })
+  const body = new THREE.Mesh(new THREE.CylinderGeometry(0.038, 0.034, 0.09, 24, 1, true), mat)
+  body.castShadow = true
+  const bottom = new THREE.Mesh(new THREE.CircleGeometry(0.034, 24), mat)
+  bottom.rotation.x = Math.PI / 2
+  bottom.position.y = -0.045
+  const coffee = new THREE.Mesh(new THREE.CircleGeometry(0.035, 24), new THREE.MeshStandardMaterial({ color: 0x4a2c1d, roughness: 0.2 }))
+  coffee.rotation.x = -Math.PI / 2
+  coffee.position.y = 0.032
+  const handle = new THREE.Mesh(new THREE.TorusGeometry(0.022, 0.007, 8, 16, Math.PI), mat)
+  handle.rotation.z = -Math.PI / 2
+  handle.position.x = 0.038
+  g.add(body, bottom, coffee, handle)
+  ;(body.material as THREE.MeshStandardMaterial).side = THREE.DoubleSide
+  return g
+}
+
+/**
+ * Drinking: the Meshy drink clips lift the hand above the head (elbow high,
+ * hoodie stretched). While the clip raises the hand, steer it to just below
+ * and in front of the mouth with the elbow down instead.
+ */
+export function handToMouth(av: Avatar, side: 'Left' | 'Right', w: number) {
+  const up = av.bones[`${side}Arm`]
+  const mid = av.bones[`${side}ForeArm`]
+  const end = av.bones[`${side}Hand`]
+  const head = av.bones.Head
+  if (!up || !mid || !end || !head || w < 0.002) return
+  basis(av)
+  head.getWorldPosition(_hd)
+  const s = side === 'Left' ? -1 : 1
+  _t.copy(_hd).addScaledVector(_fw, 0.17).addScaledVector(_rt, s * 0.05)
+  _t.y -= 0.06
+  up.getWorldPosition(_a)
+  _b.copy(_a).addScaledVector(_rt, s * 0.15).addScaledVector(_fw, 0.1)
+  _b.y -= 0.35
+  twoBoneIK(up, mid, end, _t, w, _b)
+}
+
+/** How far a hand is raised towards the mouth by the clip (0 at the chest, 1 at the face) */
+export function handRaise(av: Avatar, side: 'Left' | 'Right') {
+  const end = av.bones[`${side}Hand`]
+  const head = av.bones.Head
+  if (!end || !head) return 0
+  end.getWorldPosition(_a)
+  head.getWorldPosition(_hd)
+  return THREE.MathUtils.clamp((_a.y - (_hd.y - 0.3)) / 0.25, 0, 1)
+}

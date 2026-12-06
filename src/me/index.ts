@@ -12,12 +12,19 @@ import { HintBar, HINT_CSS, type Lang } from './hints'
 import { Me } from './me'
 import { BODY_RADIUS, type Bounds } from './physics'
 import type { StateName } from './states'
-import { StripTap, TouchControls, Wander, screenOf as screenOfCam } from './touch'
+import { StripTap, TouchControls, Wander, rayAt, screenOf as screenOfCam } from './touch'
 import { EmoteWheel } from './wheel'
 import { bytesOnlyImages } from './bytes-images'
+import { Bubble, DragWalk, GamePad, StripSwipe } from './controls'
+import { lineFor } from './lines'
+import { TextPush } from './pushtext'
+import { ContextMenu, MENU_CSS, type MenuItem } from './menu'
+import { WINDOW } from './room'
+import type { Activity } from './me'
 import * as TUNING from './tuning'
 
 export type { StateName } from './states'
+export type { Activity } from './me'
 export { Me } from './me'
 
 /**
@@ -34,7 +41,7 @@ export interface MeAssets {
   chair: ArrayBuffer
 }
 
-export type EmoteName = 'dance' | 'coffee' | 'sit' | 'lean' | 'sleep' | 'wave'
+export type EmoteName = 'dance' | 'coffee' | 'sit' | 'lean' | 'sleep' | 'wave' | 'lie' | 'look' | 'sideLie' | 'handstand'
 
 export interface MountOptions {
   /** Folder with me.glb, desk.glb, chair.glb (default '/models/me/') */
@@ -64,6 +71,24 @@ export interface MountOptions {
   /** Expose a test/debug API on the handle */
   debug?: boolean
   onState?: (to: StateName, from: StateName) => void
+  /** What he does changed (typing, testing, sleeping, coffee …) + the case on his screen */
+  onActivity?: (activity: Activity, caseName: string) => void
+  /** Let him say a fitting line now and then while nobody steers (default false) */
+  chatter?: boolean
+  /** Hero: text elements whose letters he pushes aside (split into letter spans; restored on destroy) */
+  pushText?: Element[]
+  /** Hero: page elements that slide the other way when the camera follows him past the edge */
+  panEls?: Element[]
+  /** O near the desk / seated: open the page's computer menu */
+  onComputer?: () => void
+  /** Sunset through the window (default true; the visitor's toggle is remembered) */
+  view?: boolean
+  /** A real picture for the view (bytes or URL); the painted sunset is the fallback */
+  viewImage?: ArrayBuffer | string
+  /** From behind the wall: a facade with the window into the room, sand and sea (default true) */
+  outside?: boolean
+  /** Hero framing in the container, 0..1 across its width: where the desk corner sits and where he starts */
+  frame?: { deskX?: number; startX?: number }
 }
 
 export interface MeHandle {
@@ -75,8 +100,25 @@ export interface MeHandle {
   emote(name: EmoteName): boolean
   /** Hop (or spin the chair while seated) */
   hop(): void
-  /** Open/close the emote wheel (T) */
+  /** Walk to a spot across the scene: 0 = left edge of the view, 1 = right edge */
+  walkTo(xNorm: number): void
+  /** A step to the left (-1) or right (1) of the view */
+  step(dir: -1 | 1): void
+  /** Open/close the emote wheel (T; long-press on him on touch) */
   toggleWheel(): void
+  /** Camera close-up on the monitor (Z / click on the screen); null toggles */
+  zoomScreen(on?: boolean): void
+  /** Window casements (V) */
+  openWindow(on?: boolean): void
+  /** Sunset view through the window on/off (remembered in localStorage) */
+  setView(on: boolean): void
+  /** Speech bubble; while it shows and nobody steers he stands still facing the camera.
+   *  Asleep he only says "Zzz…"; the bubble closes when what he does changes. */
+  say(text: string, seconds?: number): void
+  /** What he is doing right now + the case on his screen */
+  activity(): { activity: Activity; caseName: string }
+  /** A line that matches what he is doing (null = he should stay quiet) */
+  line(): string | null
   destroy(): void
   /** Present when opts.debug */
   debug?: MeDebug
@@ -106,6 +148,8 @@ export interface MeDebug {
   canvasRect(): [number, number, number, number]
   /** Live tuning objects (mutable, for experiments) */
   tuning: typeof TUNING
+  /** The letter pusher (tests) */
+  push(): unknown
   /** A few three.js classes for probes in tests (not the whole namespace: that would defeat tree-shaking) */
   three: { Vector3: typeof THREE.Vector3; Raycaster: typeof THREE.Raycaster }
 }
@@ -113,7 +157,8 @@ export interface MeDebug {
 const ASSETS = ['me', 'desk', 'chair'] as const
 
 const BOUNDS: Record<Exclude<SceneMode, 'strip'>, Bounds> = {
-  hero: { minX: -3.4, maxX: 3.4, minZ: -2.2, maxZ: 1.5, ceiling: 3.6 },
+  // hero: free roam far out into the empty floor (the camera follows him)
+  hero: { minX: -14, maxX: 14, minZ: -9, maxZ: 9, ceiling: 3.6 },
   mobile: { minX: -1.7, maxX: 2.2, minZ: -1.9, maxZ: 1.0, ceiling: 3.2 },
 }
 const HERO_VIEW: CameraHome = { yaw: 0, pitch: 0.17, distance: 7.6, target: new THREE.Vector3(0.2, 0.85, -0.3) }
@@ -132,7 +177,7 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   if (!document.getElementById('me-hints-css')) {
     const st = document.createElement('style')
     st.id = 'me-hints-css'
-    st.textContent = HINT_CSS
+    st.textContent = HINT_CSS + MENU_CSS
     document.head.appendChild(st)
   }
   if (getComputedStyle(container).position === 'static') container.style.position = 'relative'
@@ -146,7 +191,7 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   canvas.setAttribute('aria-label', lang === 'sv' ? 'Daniel i 3D vid sitt skrivbord' : 'Daniel in 3D at his desk')
   container.appendChild(canvas)
 
-  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, preserveDrawingBuffer: !!opts.debug })
+  const renderer = new THREE.WebGLRenderer({ canvas, alpha: true, antialias: true, stencil: true, preserveDrawingBuffer: !!opts.debug })
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2))
   renderer.outputColorSpace = THREE.SRGBColorSpace
   renderer.toneMapping = THREE.NeutralToneMapping
@@ -190,7 +235,22 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
 
   const bounds: Bounds = { ...BOUNDS.hero }
   const deskYaw = -0.35
-  const desk = new DeskCorner(deskG, new THREE.Vector3(1.05, 0, -0.75), deskYaw)
+  const desk = new DeskCorner(deskG, new THREE.Vector3(1.05, 0, -0.75), deskYaw, { outside: opts.outside })
+  if (opts.viewImage) {
+    // bytes: decoded without a URL or fetch; a URL: an <img> (img-src)
+    const src = opts.viewImage
+    const ready = typeof src === 'string'
+      ? new Promise<HTMLImageElement>((ok, no) => {
+          const im = new Image()
+          im.onload = () => ok(im)
+          im.onerror = no
+          im.src = src
+        })
+      : createImageBitmap(new Blob([src]))
+    ready.then((img) => desk.window.setViewImage(img)).catch(() => {
+      /* keep the painted view */
+    })
+  }
   scene.add(desk.group)
   const chair = new Chair(chairG)
   const home = new THREE.Vector3(0, 0, desk.deskBox.max.z + 0.26).applyMatrix4(desk.group.matrixWorld)
@@ -218,6 +278,21 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   const touch = new TouchControls(canvas, me, rig)
   const stripTap = new StripTap(canvas, me, camera)
   const wander = new Wander()
+  const dragWalk = new DragWalk(canvas, me, rig)
+  const pad = new GamePad(container, canvas, me, rig, lang)
+  const stripSwipe = new StripSwipe(container, me)
+  const bubble = new Bubble(container)
+  me.faceCamera = () => {
+    if (mode === 'strip') return 0
+    const c = rig.camera.position
+    return Math.atan2(c.x - me.pos.x, c.z - me.pos.z)
+  }
+  // focus ring only for keyboard users: a click marks the focus as pointer focus
+  container.addEventListener('pointerdown', () => container.setAttribute('data-pointer', ''), true)
+  const onTab = (e: KeyboardEvent) => {
+    if (e.key === 'Tab') container.removeAttribute('data-pointer')
+  }
+  window.addEventListener('keydown', onTab, true)
   // keyboard focus on click (mouse/pen); a touch should not draw a focus ring
   canvas.addEventListener('pointerdown', (e) => {
     if (e.pointerType !== 'touch' && mode !== 'strip') container.focus({ preventScroll: true })
@@ -230,9 +305,187 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     return screenOfCam(camera(), canvas.getBoundingClientRect(), p.x, p.y + 1.15, p.z)
   }
   const wheel = new EmoteWheel(me, lang, headPoint)
+
+  // ---- room: window, view, monitor close-up, computer
+  const VIEW_KEY = 'me-view'
+  let viewOn = opts.view !== false
+  try {
+    const v = localStorage.getItem(VIEW_KEY)
+    if (v) viewOn = v === 'on'
+  } catch {
+    /* storage blocked: use the option */
+  }
+  desk.window.setView(viewOn)
+  const setView = (on: boolean) => {
+    viewOn = on
+    desk.window.setView(on)
+    try {
+      localStorage.setItem(VIEW_KEY, on ? 'on' : 'off')
+    } catch {
+      /* not remembered, still switched */
+    }
+  }
+  const openWindow = (on?: boolean) => desk.window.setOpen(on ?? !desk.window.isOpen)
+  wheel.onRoom = (item) => (item === 'window' ? openWindow() : setView(!viewOn))
+
+  // ---- right-click: the object's own menu (chair, window, computer, shelf), empty floor: the emote wheel
+  const menu = new ContextMenu()
+  const sv = lang === 'sv'
+  const T = (a: string, b: string) => (sv ? a : b)
+  const wp = new THREE.Vector3()
+  const near = (x: number, y: number, p: THREE.Vector3, r: number) => {
+    const [sx, sy] = screenOfCam(camera(), canvas.getBoundingClientRect(), p.x, p.y, p.z)
+    return Math.hypot(x - sx, y - sy) < r
+  }
+  const objectMenu = (x: number, y: number): [string, MenuItem[]] | null => {
+    if (mode === 'strip') return null
+    if (near(x, y, chair.seatPoint(wp), 70)) {
+      const items: MenuItem[] = [
+        me.seatedNow
+          ? { label: T('Res dig', 'Stand up'), run: () => me.state !== 'sittingDown' && me.state !== 'standingUp' && me.go('standingUp') }
+          : { label: T('Sätt dig', 'Sit down'), run: () => me.emote('sit') },
+      ]
+      if (me.seatedNow) items.push({ label: T('Hoppa med stolen', 'Hop the chair'), run: () => chair.hop() })
+      if (!me.atDesk() && !me.seatedNow) items.push({ label: T('Ställ stolen vid bordet', 'Push the chair to the desk'), run: () => (chair.homing = true) })
+      items.push({ label: T('Snurra stolen', 'Spin the chair'), run: () => (chair.spin += 8) })
+      return [T('Stolen', 'Chair'), items]
+    }
+    desk.monitor(mc, mn)
+    if (near(x, y, mc, 80)) {
+      const items: MenuItem[] = [{ label: rig.focused ? T('Tillbaka', 'Back') : T('Närbild på skärmen', 'Screen close-up'), run: () => zoomScreen() }]
+      if (opts.onComputer) items.push({ label: T('Öppna datorn', 'Open the computer'), run: () => opts.onComputer!() })
+      return [T('Datorn', 'Computer'), items]
+    }
+    wp.set((WINDOW.x0 + WINDOW.x1) / 2, (WINDOW.y0 + WINDOW.y1) / 2, desk.wallZ).applyMatrix4(desk.group.matrixWorld)
+    if (near(x, y, wp, 110)) {
+      return [
+        T('Fönstret', 'Window'),
+        [
+          { label: desk.window.isOpen ? T('Stäng fönstret', 'Close the window') : T('Öppna fönstret', 'Open the window'), run: () => openWindow() },
+          { label: viewOn ? T('Utsikt av', 'View off') : T('Utsikt på', 'View on'), run: () => setView(!viewOn) },
+        ],
+      ]
+    }
+    if (near(x, y, desk.shelf.grip, 80)) {
+      return [
+        T('Hyllan', 'Shelf'),
+        [
+          {
+            label: T('Hoppa upp och häng', 'Jump up and hang'),
+            run: () => {
+              if (!me.grounded) return
+              const s = desk.shelf
+              me.steer = s.grip.clone().addScaledVector(s.out, 0.22).setY(0)
+              me.steerRun = false
+              me.onArrive = () => (me.pendingHop = true)
+            },
+          },
+        ],
+      ]
+    }
+    return null
+  }
+  let rdown: { x: number; y: number; t: number } | null = null
+  canvas.addEventListener('pointerdown', (e) => {
+    if (e.button === 2) rdown = { x: e.clientX, y: e.clientY, t: performance.now() }
+  })
+  const onRightUp = (e: PointerEvent) => {
+    if (e.button !== 2 || !rdown) return
+    const d = rdown
+    rdown = null
+    // a right-drag turns the camera; only a click opens a menu
+    if (Math.hypot(e.clientX - d.x, e.clientY - d.y) > 6 || performance.now() - d.t > 700) return
+    wheel.close()
+    const m = objectMenu(e.clientX, e.clientY)
+    if (m) menu.show(e.clientX, e.clientY, m[0], m[1])
+    else wheel.toggle()
+  }
+  window.addEventListener('pointerup', onRightUp)
+  const mc = new THREE.Vector3()
+  const mn = new THREE.Vector3()
+  const zoomScreen = (on?: boolean) => {
+    const next = on ?? !rig.focused
+    if (!next || mode === 'strip') return rig.focus(null)
+    desk.monitor(mc, mn)
+    // close enough that the monitor fills the view, with a little air
+    const v = THREE.MathUtils.degToRad(rig.camera.fov) / 2
+    const dist = Math.max(0.3 / Math.tan(v), 0.52 / (Math.tan(v) * rig.camera.aspect))
+    rig.focus(mc.clone().addScaledVector(mn, dist).add(new THREE.Vector3(0, 0.02, 0)), mc.clone())
+  }
+  const screenHit = (x: number, y: number, r: number) => {
+    desk.monitor(mc, mn)
+    const [sx, sy] = screenOfCam(rig.camera, canvas.getBoundingClientRect(), mc.x, mc.y, mc.z)
+    return Math.hypot(x - sx, y - sy) < r
+  }
+  // click on the monitor: close-up; any click while close: back (runs before grab/drag-walk)
+  canvas.addEventListener(
+    'pointerdown',
+    (e) => {
+      if (mode !== 'hero' || e.button !== 0) return
+      if (rig.focused || screenHit(e.clientX, e.clientY, 60)) {
+        zoomScreen(!rig.focused)
+        e.stopImmediatePropagation()
+      }
+    },
+    true,
+  )
+
+  // ---- letters he pushes aside, page text that pans with the camera
+  const push = opts.pushText?.length ? new TextPush(opts.pushText) : null
+  const panEls = (opts.panEls ?? []).filter((e): e is HTMLElement => e instanceof HTMLElement)
+  let panX = 0
+  me.onState((to, from) => {
+    if (!push || mode !== 'hero' || reduced) return
+    if (to === 'jump' && ['idle', 'walk', 'run', 'sneak', 'duck', 'dance', 'wave'].includes(from)) {
+      const p = me.avatar.root.position
+      const [x, y] = screenOfCam(camera(), canvas.getBoundingClientRect(), p.x, p.y + 1.2, p.z)
+      push.pop(x, y, me.state === 'jump' ? 1 : 0.6)
+    }
+  })
+  const textStep = (dt: number) => {
+    if (push) {
+      let fig = null
+      if (mode === 'hero' && !reduced && onScreen) {
+        const r = canvas.getBoundingClientRect()
+        const p = me.avatar.root.position
+        const [x, top] = screenOfCam(camera(), r, p.x, p.y + 1.9, p.z)
+        const [, bottom] = screenOfCam(camera(), r, p.x, p.y, p.z)
+        fig = { x, top, bottom }
+      }
+      push.update(dt, fig)
+    }
+    if (panEls.length) {
+      // how far the follow camera has moved the corner on screen → the text moves with it
+      let want = 0
+      if (mode === 'hero' && !reduced && !rig.focused) {
+        const r = canvas.getBoundingClientRect()
+        // where the camera would look with the usual light follow; the extra follow past the edge is the pan
+        const t0 = mc.copy(HERO_VIEW.target).lerp(me.pos, 0.35).setY(HERO_VIEW.target.y)
+        const [hx] = screenOfCam(rig.camera, r, t0.x, t0.y, t0.z)
+        want = THREE.MathUtils.clamp(hx - (r.left + r.width / 2 - rig.viewShift), -innerWidth, innerWidth)
+        if (Math.abs(want) < 2) want = 0
+      }
+      if (Math.abs(want - panX) > 0.3 || (want === 0 && panX !== 0)) {
+        panX = Math.abs(want) < 0.5 ? 0 : want
+        for (const el of panEls) el.style.transform = panX ? `translateX(${panX.toFixed(1)}px)` : ''
+      }
+    }
+  }
+  touch.onLongPress = () => wheel.toggle()
+  pad.onEmotes = () => wheel.toggle()
+  pad.onTap = (x, y) => touch.tap(x, y)
+  stripTap.onLongPress = () => wheel.toggle()
   keys.onPress((code) => {
     if (code === 'KeyT') return wheel.toggle()
-    if (code === 'Escape') return wheel.close()
+    if (code === 'Escape') {
+      if (rig.focused) zoomScreen(false)
+      return wheel.close()
+    }
+    if (mode !== 'strip') {
+      if (code === 'KeyV') return openWindow()
+      if (code === 'KeyZ') return zoomScreen()
+      if (code === 'KeyO' && (me.seatedNow || me.nearDesk() || me.chairDistance() < 1.6)) return opts.onComputer?.()
+    }
     const d = /^Digit([1-9])$/.exec(code)
     if (d && wheel.open) wheel.pick(Number(d[1]) - 1)
   })
@@ -271,6 +524,44 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     // fit ≈ 3.7 m across (him at the left, the desk's far end at the right) and ≈ 2.6 m tall
     const dist = THREE.MathUtils.clamp(Math.max(1.85 / Math.tan(hf / 2), 1.25 / Math.tan(vf / 2)), 5, 16)
     rig.setHome({ yaw: 0.12, pitch: 0.26, distance: dist, target: new THREE.Vector3(0.5, 1.12, -0.3) })
+    // pinch never makes the corner tiny or fills the screen with his face
+    pad.minDist = touch.minDist = dist * 0.6
+    pad.maxDist = touch.maxDist = dist * 1.3
+  }
+
+  // ---- hero framing (opts.frame): shift the picture so the desk corner sits at deskX
+  /** The hero home camera (no follow), with the current shift, for framing maths */
+  const homeCam = (w: number, h: number, shift: number) => {
+    const cam = rig.camera.clone()
+    const H = HERO_VIEW
+    const c = Math.cos(H.pitch)
+    cam.position.set(H.target.x + Math.sin(H.yaw) * c * H.distance, H.target.y + Math.sin(H.pitch) * H.distance, H.target.z + Math.cos(H.yaw) * c * H.distance)
+    cam.lookAt(H.target)
+    cam.aspect = w / Math.max(h, 1)
+    if (shift) cam.setViewOffset(w, h, shift, 0, w, h)
+    else cam.clearViewOffset()
+    cam.updateProjectionMatrix()
+    cam.updateMatrixWorld()
+    return cam
+  }
+  const frameHero = (w: number, h: number) => {
+    const fx = opts.frame?.deskX
+    if (mode !== 'hero' || fx == null || !w) {
+      rig.viewShift = 0
+      return
+    }
+    const v = desk.group.position.clone().project(homeCam(w, h, 0))
+    rig.viewShift = ((v.x + 1) / 2 - fx) * w
+  }
+  /** Floor point (at his usual depth) under a spot across the container, 0..1 */
+  const floorAt = (xNorm: number, z: number) => {
+    const w = container.clientWidth
+    const h = container.clientHeight
+    const cam = homeCam(w, h, rig.viewShift)
+    const ref = new THREE.Vector3(0, 0, z).project(cam)
+    const ray = new THREE.Raycaster()
+    ray.setFromCamera(new THREE.Vector2(xNorm * 2 - 1, ref.y), cam)
+    return ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3())
   }
 
   // ---- size / visibility
@@ -279,6 +570,7 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     const h = container.clientHeight
     const ch = mode === 'strip' ? h + headroom : h
     renderer.setSize(w, ch, false)
+    frameHero(w, h)
     rig.resize(w, h)
     if (mode === 'strip') frameStrip(w, h)
     else if (mode === 'mobile') frameMobile(w, h, force)
@@ -303,12 +595,18 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
       else container.tabIndex = 0
     }
     grab.enabled = next === 'hero'
-    touch.enabled = next === 'mobile'
+    dragWalk.enabled = next === 'hero'
+    // mobile: the game pad owns the scene's touches (taps, stick, look, pinch)
+    touch.enabled = false
+    pad.setEnabled(next === 'mobile')
+    stripSwipe.enabled = strip
+    container.classList.toggle('me-has-bar', next === 'mobile')
+    me.pad = null
     stripTap.enabled = strip
     wander.enabled = strip && opts.wander !== false && !reduced
     wheel.close()
     const cs = canvas.style
-    cs.touchAction = next === 'hero' ? 'none' : 'pan-y'
+    if (next !== 'mobile') cs.touchAction = next === 'hero' ? 'none' : 'pan-y'
     cs.pointerEvents = strip ? 'none' : ''
     cs.top = strip ? `${-headroom}px` : '0'
     cs.height = strip ? `calc(100% + ${headroom}px)` : '100%'
@@ -320,9 +618,12 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
       hints.style = next === 'mobile' ? 'touch' : 'keys'
     }
     if (!strip) Object.assign(bounds, BOUNDS[next])
+    // scrollOnWalk needs a front edge to push against: keep the hero room small then
+    if (next === 'hero' && opts.scrollOnWalk) Object.assign(bounds, { minX: -3.4, maxX: 3.4, minZ: -2.2, maxZ: 1.5 })
     rig.camera.fov = 30
     rig.camera.updateProjectionMatrix()
     if (next === 'hero') rig.setHome(HERO_VIEW)
+    rig.maxDist = next === 'hero' ? 26 : 18
     rig.follow = next === 'mobile' ? 0.3 : 0.35
     if (prev === 'strip' || strip || first) {
       chair.position.copy(chair.home)
@@ -335,6 +636,11 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
       if (strip || prev === 'strip' || !me.grounded || first) me.reset(x, z, strip ? Math.PI / 2 : yaw)
     }
     resize(true)
+    // hero: start where the page wants him (opts.frame.startX)
+    if (next === 'hero' && (first || prev !== next) && opts.frame?.startX != null) {
+      const p = floorAt(opts.frame.startX, START.hero[1])
+      if (p) me.reset(THREE.MathUtils.clamp(p.x, bounds.minX + 0.5, bounds.maxX - 0.5), START.hero[1], START.hero[2])
+    }
   }
   const ro = new ResizeObserver(() => resize())
   ro.observe(container)
@@ -343,7 +649,10 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   const io = new IntersectionObserver((es) => {
     onScreen = es[0].isIntersecting
     keys.visible = onScreen
-    if (!onScreen) keys.clear()
+    if (!onScreen) {
+      keys.clear()
+      pad.setActive(false) // scrolled away: the page gets its touches back
+    }
   })
   io.observe(container)
 
@@ -365,16 +674,116 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   timer.connect(document)
   let raf = 0
   let paused = false
+  const before = new THREE.Vector3()
+  const camLocal = new THREE.Vector3()
+  const ndc = new THREE.Vector3()
+  /** Is a world point inside the visible frame (with a margin)? */
+  const inFrame = (x: number, y: number, z: number, m: number) => {
+    ndc.set(x, y, z).project(camera())
+    return Math.abs(ndc.x) < m && ndc.y < 0.97
+  }
+  /**
+   * Never walk out of the picture: if this frame's step takes his feet or head
+   * past the edge of what the camera shows, undo the step and drop the walk target.
+   */
+  const keepInFrame = () => {
+    if (!me.grounded && me.state !== 'walkToChair' && me.state !== 'jump') return
+    // hero: free roam – the camera follows instead of a wall at the frame
+    if (mode === 'hero') return
+    const p = me.pos
+    const m = mode === 'strip' ? 0.97 : 0.9
+    if (inFrame(p.x, p.y, p.z, m) && inFrame(p.x, p.y + 1.75, p.z, m)) return
+    // only block steps that make it worse (he may always walk back in)
+    const out = (q: THREE.Vector3) => (ndc.set(q.x, q.y + 0.9, q.z).project(camera()), Math.abs(ndc.x))
+    if (out(p) <= out(before)) return
+    const dx = before.x - p.x
+    const dz = before.z - p.z
+    me.blockStep(p.x - before.x, p.z - before.z)
+    p.x = before.x
+    p.z = before.z
+    me.avatar.root.position.x += dx
+    me.avatar.root.position.z += dz
+    me.avatar.root.updateMatrixWorld(true)
+    me.steer = null
+  }
+
+  // ---- what he does → the monitor, the speech bubble, the page
+  let activity: Activity = me.activity()
+  let bubbleFor: Activity | null = null
+  let nextChat = 6
+  const screen = desk.screen
+  const say = (text: string, seconds = Math.min(6, 1.6 + text.length * 0.06)) => {
+    if (activity === 'sleeping') text = 'Zzz…'
+    bubble.show(text, me.clock, seconds)
+    bubbleFor = activity
+    if (activity !== 'sleeping' && !me.seatedNow) me.talkUntil = me.clock + seconds
+    me.steer = null
+  }
+  const activityStep = (dt: number) => {
+    const a = me.activity()
+    if (a !== activity) {
+      activity = a
+      // a line about typing must not stay up once he falls asleep (and so on)
+      if (bubbleFor && bubbleFor !== a && !bubble.el.hidden) {
+        bubble.el.hidden = true
+        me.talkUntil = -1
+      }
+      opts.onActivity?.(a, screen?.caseName ?? '')
+    }
+    if (screen) {
+      if (a === 'typing') {
+        screen.setScene('editor')
+        screen.type(dt * 40 * me.typing.w)
+      } else if (a === 'testing') screen.setScene('prototype')
+      else if (!me.seatedNow || a === 'sleeping') screen.setScene('saver')
+    }
+    if (opts.chatter && !reduced && me.clock > nextChat && bubble.el.hidden && !me.steering() && !me.steer) {
+      nextChat = me.clock + 9 + Math.random() * 7
+      const l = lineFor(a, lang, screen?.caseName ?? '')
+      if (l) say(l)
+    }
+  }
+
   const frame = (dt: number) => {
     wander.update(me, bounds.minX + 0.4, bounds.maxX - 0.4)
+    before.copy(me.pos)
+    // the head turns to the viewer: the orbit camera, or straight out of the strip
+    if (mode === 'strip') me.lookTarget.set(me.pos.x, 1.4, 20)
+    else me.lookTarget.copy(rig.camera.position)
     me.update(dt)
-    if (!reduced && mode !== 'strip') desk.tick(me.clock)
+    keepInFrame()
+    activityStep(dt)
+    textStep(dt)
+    if (mode !== 'strip') {
+      if (reduced) desk.window.tick(1, desk.toLocal(rig.camera.position, camLocal))
+      else desk.tick(me.clock, rig.camera.position)
+    }
+    // hero: the view stays framed on the corner while he is inside it (so he can
+    // walk up to the page text and push it); near the edge of the picture it
+    // starts to follow him, fully when he is far out
+    if (mode === 'hero') {
+      const away = Math.hypot(me.pos.x - HERO_VIEW.target.x, me.pos.z - HERO_VIEW.target.z)
+      const half = rig.distance * Math.tan(THREE.MathUtils.degToRad(rig.camera.fov / 2)) * rig.camera.aspect
+      rig.follow = THREE.MathUtils.clamp(0.35 + (away - half * 0.95) * 0.3, 0.35, 1)
+    }
     rig.update(dt, me.pos)
+    // close-up on the monitor: he and the chair would block it (camera is where he sits)
+    const hide = rig.focusAmount > 0.35 && me.pos.distanceTo(mc.copy(desk.group.position)) < 2.2
+    avatar.root.visible = !hide
+    chair.group.visible = mode !== 'strip' && !hide
     // the shadow camera only covers ±5 m: in the long strip it walks along with him
     if (mode === 'strip') sun.target.position.set(me.pos.x, 0, 0)
+    else if (Math.hypot(me.pos.x, me.pos.z) > 3.5) sun.target.position.set(me.pos.x * 0.6, 0, me.pos.z * 0.6)
     else sun.target.position.set(0, 0, 0)
     sun.position.copy(sun.target.position).add(SUN_OFFSET)
     hints?.update(me)
+    if (pad.enabled) pad.update()
+    if (!bubble.el.hidden) {
+      const r = container.getBoundingClientRect()
+      const p = me.avatar.root.position
+      const [x, y] = screenOfCam(camera(), canvas.getBoundingClientRect(), p.x, p.y + 1.9, p.z)
+      bubble.update(me.clock, x - r.left, y - r.top)
+    }
     scrollStep(dt)
   }
   const render = () => renderer.render(scene, camera())
@@ -406,7 +815,38 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     },
     emote: (name) => me.emote(name),
     hop: () => me.hop(),
+    walkTo(xNorm) {
+      if (!me.grounded) return
+      const t = THREE.MathUtils.clamp(xNorm, 0, 1)
+      if (mode === 'strip') {
+        me.steer = new THREE.Vector3(bounds.minX + 0.4 + t * (bounds.maxX - bounds.minX - 0.8), 0, 0)
+      } else {
+        // the floor point under that spot of the view, at his depth on screen
+        const r = canvas.getBoundingClientRect()
+        const [, fy] = screenOfCam(camera(), r, me.pos.x, 0, me.pos.z)
+        const ray = rayAt(camera(), r, r.left + t * r.width, fy)
+        const hit = ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), new THREE.Vector3())
+        if (!hit) return
+        me.steer = hit
+      }
+      me.steerRun = me.pos.distanceTo(me.steer) > 2.5
+    },
+    step(dir) {
+      if (!me.grounded) return
+      const f = new THREE.Vector3()
+      const r = new THREE.Vector3()
+      if (mode === 'strip') r.set(1, 0, 0)
+      else rig.floorBasis(f, r)
+      me.steer = me.pos.clone().addScaledVector(r, dir * (mode === 'strip' ? 1.5 : 0.9))
+      me.steerRun = false
+    },
     toggleWheel: () => wheel.toggle(),
+    zoomScreen,
+    openWindow,
+    setView,
+    say,
+    activity: () => ({ activity, caseName: screen?.caseName ?? '' }),
+    line: () => lineFor(activity, lang, screen?.caseName ?? ''),
     destroy() {
       cancelAnimationFrame(raf)
       timer.dispose()
@@ -416,6 +856,15 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
       rig.dispose()
       grab.dispose()
       touch.dispose()
+      dragWalk.dispose()
+      pad.dispose()
+      menu.dispose()
+      window.removeEventListener('pointerup', onRightUp)
+      push?.dispose()
+      for (const el of panEls) el.style.transform = ''
+      window.removeEventListener('keydown', onTab, true)
+      stripSwipe.dispose()
+      bubble.dispose()
       stripTap.dispose()
       wheel.dispose()
       hints?.dispose()
@@ -476,6 +925,7 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
       },
       tuning: TUNING,
       three: { Vector3: THREE.Vector3, Raycaster: THREE.Raycaster },
+      push: () => push,
       screenOf: (x, y, z) => screenOfCam(camera(), canvas.getBoundingClientRect(), x, y, z),
       hints: () => hints?.el.textContent ?? '',
       canvasRect() {

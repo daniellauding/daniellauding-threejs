@@ -19,9 +19,26 @@
       /* mobile: the scene as one block in a scrolling page */
       body.mobile #me { height: 70vh; }
       body.mobile .after { display: block; }
+      /* page: like the portfolio hero – text left, scene from 28 % to the right edge */
+      .demo-hero { display: none; }
+      body.page .demo-hero { display: block; position: relative; height: 100vh; overflow: hidden; }
+      body.page .hero-text { position: absolute; left: 6vw; top: 22vh; max-width: 520px; z-index: 2; pointer-events: none; }
+      body.page .hero-text h1 { font-size: clamp(48px, 6vw, 92px); line-height: .95; margin: 0 0 20px; letter-spacing: -.02em; }
+      body.page .hero-text p { font-size: 19px; line-height: 1.5; margin: 0; max-width: 420px; }
+      body.page #me { position: absolute; left: 28%; right: 0; top: 0; width: auto; height: 100vh;
+        -webkit-mask-image: linear-gradient(90deg, transparent, #000 12%, #000 92%, transparent); mask-image: linear-gradient(90deg, transparent, #000 12%, #000 92%, transparent); }
+      body.page .after { display: block; }
+      /* page=full: the scene covers the whole hero, text on top (as on the portfolio) */
+      body.full #me { left: 0; -webkit-mask-image: none; mask-image: none; }
     </style>
   </head>
   <body>
+    <header class="demo-hero">
+      <div class="hero-text">
+        <h1>Daniel Lauding</h1>
+        <p>Produktdesigner och utvecklare. Jag bygger designsystem, prototyper och appar – från första skiss till kod.</p>
+      </div>
+    </header>
     <div id="me"></div>
     <section class="after">
       <h2>Selected work</h2>

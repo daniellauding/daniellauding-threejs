@@ -12,6 +12,13 @@ const test = q.has('test')
 const mode = (q.get('mode') ?? 'hero') as SceneMode
 if (scroll) document.body.classList.add('scroll')
 document.body.classList.add(mode)
+// ?page=1: the portfolio-like hero (text left, scene right, letters to push, text that pans)
+const page = q.has('page')
+if (page) {
+  document.body.classList.add('page')
+  if (q.get('page') === 'full') document.body.classList.add('full')
+  document.querySelector('.demo-hero')!.appendChild(document.getElementById('me')!)
+}
 
 mountMe(document.getElementById('me')!, {
   mode,
@@ -23,6 +30,12 @@ mountMe(document.getElementById('me')!, {
   greet: !test,
   debug: test,
   lang: q.get('lang') === 'en' ? 'en' : 'sv',
+  pushText: page ? [...document.querySelectorAll('.hero-text h1, .hero-text p')] : undefined,
+  panEls: page ? [document.querySelector('.hero-text')!] : undefined,
+  frame: q.get('page') === 'full' ? { deskX: 0.78, startX: 0.62 } : undefined,
+  onComputer: () => {
+    document.body.dataset.computer = String(Number(document.body.dataset.computer ?? 0) + 1)
+  },
 }).then((h) => {
   ;(window as unknown as { __me: typeof h }).__me = h
   document.body.dataset.ready = '1'

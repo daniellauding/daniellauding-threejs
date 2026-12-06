@@ -1,6 +1,6 @@
 import { canvas } from '../scene'
 import { openChat } from '../ui/chat'
-import { keys, cam } from './keyboard'
+import { keys, cam, zoomBy, isFpsMode } from './keyboard'
 
 // --- On-screen controls (work with touch AND mouse) ---
 export const joystick = { x: 0, y: 0, active: false, touchId: -1 }
@@ -103,8 +103,27 @@ export function initTouch() {
     }
   })
 
+  // Pinch with two fingers on the view = zoom, like the mouse wheel: in to FPS, out to the far orbit
+  let pinchD = 0, fpsOut = 0
+  const pinchDist = (t: TouchList) => Math.hypot(t[0].clientX - t[1].clientX, t[0].clientY - t[1].clientY)
+  canvas.addEventListener('touchstart', (e) => { if (e.targetTouches.length === 2) { pinchD = pinchDist(e.targetTouches); fpsOut = 0 } })
+  canvas.addEventListener('touchend', (e) => { if (e.targetTouches.length < 2) pinchD = 0 })
+  canvas.addEventListener('touchmove', (e) => {
+    if (e.targetTouches.length !== 2 || !pinchD) return
+    const d = pinchDist(e.targetTouches), dd = d - pinchD
+    pinchD = d
+    if (isFpsMode()) {
+      // leave FPS only on a clear pinch out, not on finger jitter
+      fpsOut += -dd
+      if (fpsOut > 40) { zoomBy(100); fpsOut = 0 }
+      return
+    }
+    zoomBy(-dd * 2.5)
+  })
+
   canvas.addEventListener('touchmove', (e) => {
     e.preventDefault()
+    if (e.targetTouches.length >= 2) return // pinching: don't also turn the camera
     for (const touch of Array.from(e.changedTouches)) {
       if (touch.identifier === lookTouch.id) {
         const sensitivity = 0.004

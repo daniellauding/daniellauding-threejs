@@ -113,6 +113,28 @@ export async function setAim(on: boolean) {
   }
 }
 
+/**
+ * Zoom the camera like the mouse wheel (positive = out). All the way in is the same FPS
+ * mode as F/Tab; zooming out from FPS leaves it. Shared by the wheel and touch pinch.
+ */
+export function zoomBy(deltaY: number) {
+  if (fpsMode) {
+    if (deltaY > 0) {
+      toggleFpsMode()
+      cam.distance = cam.currentDistance = cam.minDistance + 1
+    }
+    return
+  }
+  cam.distance += deltaY * 0.01
+  cam.distance = Math.max(cam.minDistance, Math.min(cam.maxDistance, cam.distance))
+  if (deltaY < 0 && cam.distance <= cam.minDistance + 0.05) {
+    toggleFpsMode()
+    return
+  }
+  cam.thirdPerson = true
+  clampThirdPersonPitch()
+}
+
 export function toggleFpsMode() {
   fpsMode = !fpsMode
   classicMode = false
@@ -323,22 +345,7 @@ export function initKeyboard(deps: KeyboardDeps) {
   // Scroll = zoom
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault()
-    // Zooming all the way in is the same FPS mode as F/Tab; scrolling out leaves it
-    if (fpsMode) {
-      if (e.deltaY > 0) {
-        toggleFpsMode()
-        cam.distance = cam.currentDistance = cam.minDistance + 1
-      }
-      return
-    }
-    cam.distance += e.deltaY * 0.01
-    cam.distance = Math.max(cam.minDistance, Math.min(cam.maxDistance, cam.distance))
-    if (e.deltaY < 0 && cam.distance <= cam.minDistance + 0.05) {
-      toggleFpsMode()
-      return
-    }
-    cam.thirdPerson = true
-    clampThirdPersonPitch()
+    zoomBy(e.deltaY)
   }, { passive: false })
 
   // Left click on objects = raycasting (placeholder for future interaction)

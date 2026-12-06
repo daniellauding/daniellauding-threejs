@@ -1,7 +1,7 @@
 import type { Me } from './me'
 import type { Lang } from './hints'
 
-export type WheelItem = 'dance' | 'coffee' | 'wave' | 'look' | 'lie' | 'sideLie' | 'handstand' | 'sit' | 'lean' | 'sleep' | 'window' | 'view'
+export type WheelItem = 'dance' | 'coffee' | 'wave' | 'look' | 'lie' | 'sideLie' | 'handstand' | 'sit' | 'lean' | 'sleep' | 'window' | 'view' | 'lights'
 type Emote = WheelItem
 
 const ITEMS: [Emote, string, string, string][] = [
@@ -17,6 +17,7 @@ const ITEMS: [Emote, string, string, string][] = [
   ['sleep', '😴', 'Sov', 'Sleep'],
   ['window', '🪟', 'Öppna fönstret', 'Open the window'],
   ['view', '🌅', 'Utsikt på/av', 'View on/off'],
+  ['lights', '💡', 'Släck/tänd ljuset', 'Lights off/on'],
 ]
 
 /**
@@ -32,7 +33,7 @@ export class EmoteWheel {
   private lang: Lang
   private anchor: () => [number, number]
   /** Picks that are not his own emotes (window, view) go here */
-  onRoom: (item: 'window' | 'view') => void = () => {}
+  onRoom: (item: 'window' | 'view' | 'lights') => void = () => {}
 
   constructor(me: Me, lang: Lang, anchor: () => [number, number]) {
     this.me = me
@@ -47,7 +48,7 @@ export class EmoteWheel {
 
   /** Chair emotes are hidden where there is no chair (strip) */
   private visibleItems() {
-    const chair = new Set<Emote>(['sit', 'lean', 'sleep', 'window', 'view'])
+    const chair = new Set<Emote>(['sit', 'lean', 'sleep', 'window', 'view', 'lights'])
     return this.me.chairOn ? this.items : this.items.filter(([k]) => !chair.has(k))
   }
 
@@ -88,7 +89,7 @@ export class EmoteWheel {
     const it = this.visibleItems()[i]
     this.close()
     if (!it) return
-    if (it[0] === 'window' || it[0] === 'view') this.onRoom(it[0])
+    if (it[0] === 'window' || it[0] === 'view' || it[0] === 'lights') this.onRoom(it[0])
     else this.me.emote(it[0])
   }
 

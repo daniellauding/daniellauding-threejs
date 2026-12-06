@@ -169,12 +169,12 @@ export function waveArm(av: Avatar, w: number, t: number) {
   basis(av)
   arm.getWorldPosition(_a)
   const swing = Math.sin(t * 2 * Math.PI * 1.9) * 0.06
-  // hand up in front of the shoulder at about head height
-  _t.copy(_a).addScaledVector(_rt, 0.1 + swing).addScaledVector(_fw, 0.24)
-  _t.y += 0.2
-  // elbow down and forwards (not out to the side: that stretches the hoodie)
-  _b.copy(_a).addScaledVector(_rt, 0.12).addScaledVector(_fw, 0.25)
-  _b.y -= 0.35
+  // a low wave: hand in front of the chest, a little below shoulder height, the
+  // elbow at the side and down – the upper arm never rises (no hoodie "wing")
+  _t.copy(_a).addScaledVector(_rt, 0.08 + swing).addScaledVector(_fw, 0.3)
+  _t.y -= 0.04
+  _b.copy(_a).addScaledVector(_rt, 0.08).addScaledVector(_fw, 0.12)
+  _b.y -= 0.4
   twoBoneIK(arm, fore, hand, _t, w, _b)
   hand.quaternion.slerp(bindLocal(av, hand as THREE.Bone), w * 0.7)
   hand.updateMatrixWorld(true)
@@ -361,4 +361,28 @@ export function handRaise(av: Avatar, side: 'Left' | 'Right') {
   end.getWorldPosition(_a)
   head.getWorldPosition(_hd)
   return THREE.MathUtils.clamp((_a.y - (_hd.y - 0.3)) / 0.25, 0, 1)
+}
+
+/**
+ * Pulling the page: both hands reach towards the camera at hip height (the
+ * bottom edge of the picture) as if gripping it, elbows bent down and out.
+ */
+export function pullArms(av: Avatar, toward: THREE.Vector3, w: number) {
+  if (w < 0.002) return
+  basis(av)
+  const hips = av.bones.Hips
+  if (!hips) return
+  hips.getWorldPosition(_a)
+  for (const [s, side] of [['Left', -1], ['Right', 1]] as const) {
+    const up = av.bones[`${s}Arm`]
+    const mid = av.bones[`${s}ForeArm`]
+    const end = av.bones[`${s}Hand`]
+    if (!up || !mid || !end) continue
+    _t.copy(_a).addScaledVector(toward, 0.42).addScaledVector(_rt, side * 0.2)
+    _t.y += 0.05
+    mid.getWorldPosition(_b)
+    _b.addScaledVector(_rt, side * 0.25)
+    _b.y -= 0.15
+    twoBoneIK(up, mid, end, _t, w, _b)
+  }
 }

@@ -46,6 +46,39 @@ export class WindowWall {
   private layers: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = []
   readonly wallZ: number
   readonly light: THREE.SpotLight
+  private patch!: THREE.MeshBasicMaterial
+  private wallMat!: THREE.MeshStandardMaterial
+  /** The wall's own glow by night: only round the window and the lamp, fading out into the page */
+  private nightGlow: THREE.CanvasTexture | null = null
+
+  /**
+   * Night (lights out, 0..1): no lit wall that the dark page shows the edges of –
+   * the painted wall swaps to a dark, soft-edged version (only the window and
+   * the lamp light it); the daylight patch on the floor goes.
+   */
+  setNight(k: number) {
+    if (k === this.lastNight) return
+    this.lastNight = k
+    this.patch.color.setScalar(1 - k)
+    this.nightGlow ??= nightWall()
+    const m = this.wallMat
+    if (k > 0.5 && m.map !== this.nightGlow) {
+      this.dayMap ??= m.map
+      m.map = this.nightGlow
+      m.needsUpdate = true
+    } else if (k <= 0.5 && this.dayMap && m.map !== this.dayMap) {
+      m.map = this.dayMap
+      m.needsUpdate = true
+    }
+    // cross-fade through low opacity so the swap is not seen (times the camera-side fade)
+    this.wallBase ??= m.opacity
+    m.opacity = Math.abs(k - 0.5) * 2 * this.wallBase * this.insideK
+  }
+  private lastNight = 0
+  /** Last camera-side fade of the inside parts (kept for the night cross-fade) */
+  private insideK = 1
+  private dayMap: THREE.Texture | null = null
+  private wallBase: number | undefined
 
   constructor(wallZ: number, opts: RoomOptions = {}) {
     this.wallZ = wallZ
@@ -64,6 +97,7 @@ export class WindowWall {
     wall.position.set((PAINT.x0 + PAINT.x1) / 2, PAINT.y1 / 2, wallZ)
     wall.receiveShadow = true
     this.inside.add(wall)
+    this.wallMat = wall.material as THREE.MeshStandardMaterial
     // soft contact shadow where the wall meets the floor
     const foot = new THREE.Mesh(
       new THREE.PlaneGeometry(PAINT.x1 - PAINT.x0, 0.6),
@@ -155,6 +189,7 @@ export class WindowWall {
     patch.rotation.x = -Math.PI / 2
     patch.position.set(cx + 0.1, 0.004, wallZ + 1.25)
     this.inside.add(patch)
+    this.patch = patch.material as THREE.MeshBasicMaterial
 
     // ---- the view: stencil writer in the opening, three layers behind it
     const hole = new THREE.Mesh(
@@ -297,9 +332,12 @@ export class WindowWall {
     const outside = this.outsideOn ? b : 0
     // with a facade the room stays (seen through the window); without, it fades away
     const insideK = this.outsideOn ? 1 : 1 - b
+    this.insideK = insideK
     for (const f of this.fades) {
       const k = f.inside ? insideK : outside
-      f.m.opacity = f.opacity * k
+      // the painted wall also cross-fades for the night (setNight)
+      const night = f.m === this.wallMat ? Math.abs(this.lastNight - 0.5) * 2 : 1
+      f.m.opacity = f.opacity * k * night
       f.m.transparent = f.transparent || k < 0.999
       f.m.depthWrite = f.depthWrite && k > 0.98
     }
@@ -375,6 +413,26 @@ function wallTexture(outside: boolean) {
   // melt into the page: fade out to the left, upwards and a little to the right
   fadeAlpha(g, 0, 0, W, 0, [[0, 0], [0.38, 1], [0.9, 1], [1, 0]])
   fadeAlpha(g, 0, 0, 0, H, [[0, 0], [0.42, 1], [1, 1]])
+  return tex(c)
+}
+
+/** Night wall: transparent except a soft warm light round the window and towards the lamp */
+function nightWall() {
+  const W = 512
+  const H = Math.round((W * PAINT.y1) / (PAINT.x1 - PAINT.x0))
+  const [c, g] = canvas(W, H)
+  const sx = W / (PAINT.x1 - PAINT.x0)
+  const sy = H / PAINT.y1
+  const { x0, x1, y0, y1 } = WINDOW
+  const wx = ((x0 + x1) / 2 - PAINT.x0) * sx
+  const wy = H - ((y0 + y1) / 2) * sy
+  const glow = g.createRadialGradient(wx, wy, 0, wx, wy, 1.5 * sx)
+  glow.addColorStop(0, 'rgba(255,214,176,.55)')
+  glow.addColorStop(0.5, 'rgba(160,140,170,.22)')
+  glow.addColorStop(1, 'rgba(60,50,80,0)')
+  g.fillStyle = glow
+  g.fillRect(0, 0, W, H)
+  g.clearRect((x0 - PAINT.x0) * sx + 1, H - y1 * sy + 1, (x1 - x0) * sx - 2, (y1 - y0) * sy - 2)
   return tex(c)
 }
 

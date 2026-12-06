@@ -345,6 +345,95 @@ async function open(query, viewport, touch = false) {
   await ctx.close()
 }
 
+// ---------------------------------------------------------------- full-width hero: close-up, page sections, lights
+{
+  const { page, ctx, ev, metrics } = await open('page=full', { width: 1440, height: 900 })
+  await ev('d.step(1)')
+  // walk towards the camera: he comes up close, the head stays in the picture
+  await ev(`d.press('ArrowDown'); d.step(4.1); d.release('ArrowDown'); d.step(0.8)`)
+  let m = await metrics()
+  const dist = await ev('const c = me.rig.camera.position; return Math.hypot(me.pos.x - c.x, me.pos.z - c.z)')
+  const rect = await ev('return d.canvasRect()')
+  check('close-up: he comes right up to the camera (1.6 m)', dist < 1.75 && dist > 1.5, +dist.toFixed(2))
+  check('close-up: the head is in the picture', m.headScreen[1] > rect[1] + 10 && m.headScreen[1] < rect[1] + rect[3] * 0.6, { head: m.headScreen, rect })
+  await page.screenshot({ path: path.join(OUT, 'hero-7-closeup.png') })
+  // walking on into the camera never scrolls the page (nor makes him hop)
+  await ev(`d.press('ArrowDown'); d.step(3)`)
+  await sleep(600)
+  await ev(`d.step(1); d.release('ArrowDown'); d.step(0.5)`)
+  check('walking on at the front: no scroll, no hop', (await page.evaluate(() => scrollY)) === 0 && (await metrics()).state === 'idle', { scrollY: await page.evaluate(() => scrollY), state: (await metrics()).state })
+  // Space at the front: he grabs the edge and pulls the next section up
+  const workTop = await page.evaluate(() => document.getElementById('work').getBoundingClientRect().top + scrollY)
+  await page.keyboard.press('Space')
+  await ev('d.step(0.1)')
+  check('Space at the front: he pulls (grabs the edge), no hop', (await metrics()).state === 'pulling', (await metrics()).state)
+  await sleep(450)
+  await ev('d.step(0.3)')
+  await page.screenshot({ path: path.join(OUT, 'hero-8-pull.png') })
+  await sleep(1000)
+  check('…and the page is at the next section', Math.abs((await page.evaluate(() => scrollY)) - workTop) < 3, { scrollY: await page.evaluate(() => scrollY), workTop })
+  await ev('h.prevSection()')
+  await sleep(1100)
+  check('prevSection → back to the top', (await page.evaluate(() => scrollY)) === 0, await page.evaluate(() => scrollY))
+  await page.keyboard.press('KeyN')
+  await sleep(1300)
+  check('N → next section', Math.abs((await page.evaluate(() => scrollY)) - workTop) < 3)
+  await page.evaluate(() => scrollTo(0, 0))
+  await sleep(200)
+  // lights out (L): night, the page is told
+  await ev(`me.reset(1.2, 0.2, 0); d.step(0.3)`)
+  await page.keyboard.press('KeyL')
+  await ev('d.step(1.5)')
+  check('L → lights out, onLights(false) (page dark)', await page.evaluate(() => document.body.classList.contains('dark')))
+  await page.screenshot({ path: path.join(OUT, 'hero-9-night.png') })
+  await page.keyboard.press('KeyL')
+  await ev('d.step(1.5)')
+  check('L again → lights on', !(await page.evaluate(() => document.body.classList.contains('dark'))))
+  await ctx.close()
+}
+
+// ---------------------------------------------------------------- monitor close-up with a framed hero: the screen stays in the picture
+for (const [w, h] of [[1440, 900], [1920, 1080], [1280, 1400]]) {
+  const { page, ctx, ev } = await open('page=full', { width: w, height: h })
+  await ev('d.step(1); h.zoomScreen(true)')
+  for (const t of [0.5, 3]) {
+    await ev(`d.step(${t === 0.5 ? 0.5 : 2.5})`)
+    const v = await ev(`const T = d.three; const c = new T.Vector3(), n = new T.Vector3(); me.desk.monitor(c, n);
+      // the monitor's four corners on screen
+      const g = me.desk.group, out = []
+      for (const [x, y] of [[-0.42, -0.2], [0.42, -0.2], [-0.42, 0.2], [0.42, 0.2]]) {
+        const p = new T.Vector3(0.05 + x, 1.16 + y, -0.08).applyMatrix4(g.matrixWorld).project(me.rig.camera); out.push([+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(3)]) }
+      return out`)
+    const inPic = v.every(([x, y, z]) => Math.abs(x) < 1 && Math.abs(y) < 1 && z < 1)
+    check(`zoomScreen ${w}×${h} after ${t}s: the whole monitor is in the picture`, inPic, v)
+    await page.screenshot({ path: path.join(OUT, `zoom-${w}x${h}-${t}s.png`) })
+  }
+  check(`zoomScreen ${w}×${h}: onZoom(true) – the page hides its text`, await page.evaluate(() => document.body.classList.contains('zoomed')))
+  await ev('h.zoomScreen(false); d.step(2)')
+  check(`zoomScreen ${w}×${h}: onZoom(false)`, !(await page.evaluate(() => document.body.classList.contains('zoomed'))))
+  check(`zoomScreen ${w}×${h}: back to the framed view`, await ev('return me.rig.focusAmount < 0.01 && me.rig.camera.view && me.rig.camera.view.enabled'))
+  await ctx.close()
+}
+
+// ---------------------------------------------------------------- scrollOnWalk without sections: Space at the front = one screen down
+{
+  const { page, ctx, ev, metrics } = await open('scroll=1', { width: 1280, height: 800 })
+  await ev(`d.press('ArrowDown'); d.step(5); d.release('ArrowDown'); d.step(0.5)`)
+  check('no sections: walking to the front does not scroll', (await page.evaluate(() => scrollY)) === 0)
+  await page.keyboard.press('Space')
+  await sleep(1200)
+  const y = await page.evaluate(() => scrollY)
+  check('no sections: Space at the front → one screen down', y > 500, y)
+  // away from the front Space is a hop as always
+  await page.evaluate(() => scrollTo(0, 0))
+  await sleep(300) // the scene is back on screen (keys listen only while it is)
+  await ev(`me.reset(-0.9, 0.3, 0.25); d.step(0.5)`)
+  await page.keyboard.press('Space')
+  await ev('d.step(0.1)')
+  check('Space elsewhere: a hop', (await metrics()).state === 'jump', (await metrics()).state)
+  await ctx.close()
+}
+
 // ---------------------------------------------------------------- mobile (touch, game pad)
 {
   const { page, ctx, ev, metrics } = await open('mode=mobile', { width: 390, height: 844 }, true)

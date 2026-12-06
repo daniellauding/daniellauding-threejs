@@ -1,4 +1,5 @@
 import type { MapDef, Piece, XZ } from '../format'
+import { withModel, logPiece } from '../assets/catalog'
 
 /**
  * Outpost: an outdoor sample (48 × 48 m) to prove the kit outside — a dirt road
@@ -50,14 +51,14 @@ const map: MapDef = {
     { type: 'crate', at: [9.6, -3.4] },
     { type: 'crate', at: [10.5, -2.4], size: 0.9, rot: 25 },
     { type: 'crate', at: [3, -9.6], size: 1.0 },
-    { type: 'barrel', at: [-6, 1] },
-    { type: 'barrel', at: [-5.2, 1.6], explosive: true },
+    withModel('barrel', { type: 'barrel', at: [-6, 1] }),
+    withModel('barrel', { type: 'barrel', at: [-5.2, 1.6], explosive: true }),
     { type: 'lamp', at: [-11, -11], rot: 135 },
     { type: 'lamp', at: [11, 3], rot: -45 },
     // sandbag nest in the middle
-    { type: 'sandbags', at: [0, -1], len: 3 },
-    { type: 'sandbags', at: [-1.7, 0.4], len: 2, rot: 90 },
-    { type: 'sandbags', at: [1.7, 0.4], len: 2, rot: 90 },
+    withModel('sandbags', { type: 'sandbags', at: [0, -1], len: 3 }),
+    withModel('sandbags-short', { type: 'sandbags', at: [-1.7, 0.4], len: 2, rot: 90 }),
+    withModel('sandbags-short', { type: 'sandbags', at: [1.7, 0.4], len: 2, rot: 90 }),
 
     // lookout tower: a deck on legs, ladder on its south side, railings (open top: the jump pad lands you there)
     { id: 'tower', type: 'platform', at: [-8, -8], size: [3, 3], height: 3.5, under: 'legs', surface: 'wood' },
@@ -76,20 +77,21 @@ const map: MapDef = {
     { type: 'ladder', at: [-11.05, 7], height: 2.2, dir: 'e' },
 
     // vehicles
-    { id: 'truck', type: 'vehicle', kind: 'truck', at: [-4, -18], dir: 'n' },
-    { id: 'jeep', type: 'vehicle', kind: 'jeep', at: [4, 2.5], rot: 35 },
-    { type: 'vehicle', kind: 'jeep', at: [4.5, 15], dir: 's', color: '#7b6a4a' },
+    // (Kenney Car Kit models; the procedural vehicle underneath keeps the collision)
+    withModel('delivery', { id: 'truck', type: 'vehicle', kind: 'truck', at: [-4, -18], dir: 'n' }),
+    withModel('suv', { id: 'jeep', type: 'vehicle', kind: 'jeep', at: [4, 2.5], rot: 35 }),
+    withModel('suv', { type: 'vehicle', kind: 'jeep', at: [4.5, 15], dir: 's', color: '#7b6a4a' }),
 
     // campfire (always burning), logs round it
     { type: 'trap', kind: 'fire', at: [-2, 8], size: [1.2, 1.2], cycle: [1, 0] },
-    { type: 'block', at: [-2, 9.3], size: [1.6, 0.35, 0.4], surface: 'wood', color: 'trunk' },
-    { type: 'block', at: [-0.7, 8], size: [0.4, 0.35, 1.6], surface: 'wood', color: 'trunk' },
+    logPiece({ type: 'block', at: [-2, 9.3], size: [1.6, 0.35, 0.4], surface: 'wood', color: 'trunk' }),
+    logPiece({ type: 'block', at: [-0.7, 8], size: [0.4, 0.35, 1.6], surface: 'wood', color: 'trunk' }),
 
-    // nature
-    ...pines.map((at, i): Piece => ({ type: 'tree', kind: i % 5 === 4 ? 'round' : 'pine', at, height: 5 + (i % 4) })),
-    { type: 'tree', kind: 'dead', at: [13, 11], height: 4.5 },
-    ...rocks.map(([x, z, size], i): Piece => ({ type: 'rock', at: [x, z], size, seed: i + 3, rot: i * 47 })),
-    ...bushes.map((at): Piece => ({ type: 'bush', at, size: 1.3 })),
+    // nature (Quaternius Ultimate Nature models over the procedural trees, rocks and bushes)
+    ...pines.map((at, i): Piece => withModel(i % 5 === 4 ? 'tree-round' : i % 2 ? 'pine-b' : 'pine', { type: 'tree', kind: i % 5 === 4 ? 'round' : 'pine', at, height: 5 + (i % 4) })),
+    withModel('tree-dead', { type: 'tree', kind: 'dead', at: [13, 11], height: 4.5 }),
+    ...rocks.map(([x, z, size], i): Piece => withModel(i % 3 === 2 ? 'rock-b' : 'rock-moss', { type: 'rock', at: [x, z], size, seed: i + 3, rot: i * 47 })),
+    ...bushes.map((at, i): Piece => withModel(i % 3 === 1 ? 'bush-berries' : 'bush', { type: 'bush', at, size: 1.3 })),
   ],
   spawns: [
     { team: 'a', at: [0, 20], yaw: 0 },

@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { type MapDef, type PickupSpot, type Team, type Rect, validateMap } from './format'
 import { Kit, buildPiece, reseed, rnd, type PadVol, type TrapVol, type LadderVol } from './kit'
 import { SURFACES, materials, mapPalette, waterMaterial, type MatKey } from './palette'
+import { buildModelMeshes } from './assets/models'
 
 /**
  * MapDef → a group of merged meshes (one per material) and plain lists the
@@ -115,6 +116,8 @@ export function buildMap(def: MapDef, anchor: THREE.Vector3): BuiltMap {
     triangles += geo.getAttribute('position').count / 3
     if (mk !== 'leaf' && mk !== 'fire' && mk !== 'glow') hitMeshes.push(mesh)
   }
+  // bought-in models (src/maps/assets): one InstancedMesh per model and colour set
+  triangles += buildModelMeshes(kit.models, pal, group, hitMeshes)
   // fire traps: their flames go out and come back, so each is its own mesh
   for (const t of kit.traps) {
     if (!t.flames.length) continue

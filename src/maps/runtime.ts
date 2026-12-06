@@ -14,6 +14,7 @@ import { mapHooks } from './hooks'
 import type { MapDef } from './format'
 import { buildMap, type BuiltMap } from './build'
 import { SKIES, materials } from './palette'
+import { preloadModels } from './assets/models'
 
 /**
  * A loaded map: puts it in the world, parks the playground (hidden, its pickups
@@ -115,6 +116,8 @@ function hidePlayground(): THREE.Object3D[] {
 }
 
 export async function load(def: MapDef) {
+  // the map's bought-in models first (cached; what does not arrive in time falls back)
+  await preloadModels(def)
   if (active) unload()
   const { state } = deps
   if (state.isSitting || state.isRiding) await deps.release()

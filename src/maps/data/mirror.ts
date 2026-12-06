@@ -11,7 +11,8 @@ const z = (p: XZ): XZ => [p[0], -p[1]]
 export function mirrorPiece(p: Piece): Piece {
   const q = { ...p, at: z(p.at) } as Piece & Record<string, unknown>
   // pieces with a front (lamps, vehicles without a dir) turn round; symmetric ones keep rot
-  if (p.rot !== undefined || p.type === 'lamp' || (p.type === 'vehicle' && !p.dir)) q.rot = 180 - (p.rot ?? 0)
+  const front = p.type === 'model' ? p.fallback?.type : p.type
+  if (p.rot !== undefined || front === 'lamp' || (front === 'vehicle' && !('dir' in p && p.dir))) q.rot = 180 - (p.rot ?? 0)
   if ('dir' in p && p.dir) q.dir = FLIP[p.dir]
   if (p.type === 'shack') {
     if (p.door) q.door = FLIP[p.door]

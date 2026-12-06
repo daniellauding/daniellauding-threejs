@@ -1,5 +1,6 @@
 import type { MapDef, Piece } from '../format'
 import { mirrorPieces, mirrorPickups, mirrorSpawns } from './mirror'
+import { withModel } from '../assets/catalog'
 
 /**
  * Arena 1: a compact two-team arena, 40 × 40 m, for 1v1 / 2v2 (fine for a small FFA).
@@ -39,10 +40,10 @@ const half: Piece[] = [
   { type: 'crate', at: [-9, -14.2] },
   { type: 'crate', at: [-9, -14.2], y: 1.2, size: 0.9, rot: 20 },
   { type: 'crate', at: [-7.7, -14.6], size: 1.0, rot: -10 },
-  { type: 'sandbags', at: [4, -14.3], len: 3 },
+  withModel('sandbags', { type: 'sandbags', at: [4, -14.3], len: 3 }),
   { type: 'crate', at: [9.5, -14.2] },
-  { type: 'barrel', at: [10.2, -17.4] },
-  { type: 'barrel', at: [11, -17.9], explosive: true },
+  withModel('barrel', { type: 'barrel', at: [10.2, -17.4] }),
+  withModel('barrel', { type: 'barrel', at: [11, -17.9], explosive: true }),
   { type: 'lamp', at: [-3, -12.6] },
   { type: 'lamp', at: [3, -12.6] },
 
@@ -53,14 +54,14 @@ const half: Piece[] = [
   { type: 'wall', at: [2.5, -3.6], y: 3.1, len: 3, variant: 'half' },
   { type: 'trap', kind: 'spikes', at: [3.7, -2.3], size: [1.6, 3.2] },
   { type: 'trap', kind: 'spikes', at: [-3.7, -2.3], size: [1.6, 3.2] },
-  { type: 'sandbags', at: [8, -2.6], len: 3 },
-  { type: 'sandbags', at: [-8, -2.6], len: 3 },
+  withModel('sandbags', { type: 'sandbags', at: [8, -2.6], len: 3 }),
+  withModel('sandbags', { type: 'sandbags', at: [-8, -2.6], len: 3 }),
   { type: 'lamp', at: [-3.2, -8.4] },
 
   // west lane: cover on the way to the hut
-  { type: 'sandbags', at: [-13.6, -7], len: 2.6 },
+  withModel('sandbags', { type: 'sandbags', at: [-13.6, -7], len: 2.6 }),
   { type: 'crate', at: [-10.2, -6.4] },
-  { type: 'barrel', at: [-11.4, -9.2] },
+  withModel('barrel', { type: 'barrel', at: [-11.4, -9.2] }),
 
   // east lane: stairs up to the catwalk
   { type: 'stairs', at: [15.5, -8.5], size: [3, 5], height: 2.4, dir: 's' },
@@ -121,8 +122,8 @@ const map: MapDef = {
 
     // west: the hut, on the middle line so both teams reach it alike
     { id: 'hut', type: 'shack', at: [-16.75, 0], size: [4.5, 6], door: 'e', windows: ['n', 's'] },
-    { type: 'tree', kind: 'round', at: [-13.4, 4.6], height: 4.5 },
-    { type: 'bush', at: [-13.2, -4.4] },
+    withModel('tree-round', { type: 'tree', kind: 'round', at: [-13.4, 4.6], height: 4.5 }),
+    withModel('bush-berries', { type: 'bush', at: [-13.2, -4.4] }),
 
     // east: the catwalk, railing on its outer side, fire vents beneath
     { id: 'catwalk', type: 'platform', at: [15.5, 0], size: [3, 12], height: 2.4, under: 'legs', surface: 'grate' },

@@ -67,7 +67,8 @@ export function toggleFpsMode() {
     cam.currentDistance = 0
     cam.thirdPerson = false
     cam.pitch = 0 // look straight ahead
-    canvas.requestPointerLock()
+    // a wheel event is not a user gesture, so the lock can be refused; FPS stays and a click locks it
+    Promise.resolve(canvas.requestPointerLock()).catch(() => {})
   } else {
     camera.fov = 60
     cam.distance = 5
@@ -252,11 +253,22 @@ export function initKeyboard(deps: KeyboardDeps) {
   // Scroll = zoom
   canvas.addEventListener('wheel', (e) => {
     e.preventDefault()
-    if (fpsMode) return // FPS is locked first-person — zooming out would desync state
+    // Zooming all the way in is the same FPS mode as F/Tab; scrolling out leaves it
+    if (fpsMode) {
+      if (e.deltaY > 0) {
+        toggleFpsMode()
+        cam.distance = cam.currentDistance = cam.minDistance + 1
+      }
+      return
+    }
     cam.distance += e.deltaY * 0.01
     cam.distance = Math.max(cam.minDistance, Math.min(cam.maxDistance, cam.distance))
-    cam.thirdPerson = cam.distance > cam.minDistance + 0.1
-    if (cam.thirdPerson) clampThirdPersonPitch()
+    if (e.deltaY < 0 && cam.distance <= cam.minDistance + 0.05) {
+      toggleFpsMode()
+      return
+    }
+    cam.thirdPerson = true
+    clampThirdPersonPitch()
   }, { passive: false })
 
   // Left click on objects = raycasting (placeholder for future interaction)

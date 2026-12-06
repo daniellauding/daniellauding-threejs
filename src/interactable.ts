@@ -42,6 +42,21 @@ export interface InteractableConfig {
   sitOffsetY?: number
   /** For 'ride': player Y offset above ground while riding */
   rideHeight?: number
+  /** For 'hold': a small prop carried in the hand (no rifle pose, can be thrown, kicked when loose) */
+  carry?: boolean
+  /** Carry props: rolls like a ball when kicked (otherwise slides) */
+  rolls?: boolean
+  /** Scale GLB models by their longest side instead of their height (a rifle lies flat) */
+  scaleBy?: 'height' | 'length'
+}
+
+/** Scale an object so its longest bounding-box side equals `meters` */
+export function scaleToLength(obj: THREE.Object3D, meters: number): number {
+  obj.scale.setScalar(1)
+  const s = new THREE.Box3().setFromObject(obj).getSize(new THREE.Vector3())
+  const scale = meters / Math.max(s.x, s.y, s.z, 0.01)
+  obj.scale.setScalar(scale)
+  return scale
 }
 
 export class Interactable {
@@ -72,8 +87,9 @@ export class Interactable {
 
       // Auto-scale to target height using config.scale as target height in meters
       // (e.g. scale=0.5 means the object should be 0.5m tall)
-      const targetHeight = this.config.scale || 1 // meters
-      scaleToHeight(model, targetHeight)
+      const target = this.config.scale || 1 // meters
+      if (this.config.scaleBy === 'length') scaleToLength(model, target)
+      else scaleToHeight(model, target)
     }
     this.model = model
 
@@ -122,13 +138,14 @@ export class Interactable {
 
       model.removeFromParent()
       foundBone.add(model)
+      // The rig's armature is scaled (bones are in centimetres: world scale ≈ 0.01),
+      // so size and offset are corrected by the bone's real world scale – otherwise
+      // anything held shrinks to about 1 % and disappears in the hand.
+      const boneScale = foundBone.getWorldScale(new THREE.Vector3()).x || 1
       model.position.set(0, 0, 0)
-      if (this.config.offset) model.position.copy(this.config.offset)
+      if (this.config.offset) model.position.copy(this.config.offset).divideScalar(boneScale)
       if (this.config.rotationOffset) model.rotation.copy(this.config.rotationOffset)
-
-      // Compensate for inherited character scale so weapon stays world-sized
-      const charScale = characterModel.scale.x
-      model.scale.setScalar(worldScale / charScale)
+      model.scale.setScalar(worldScale / boneScale)
 
       this.isActive = true
     } else {
@@ -149,8 +166,10 @@ export class Interactable {
     this.model.position.copy(dropPosition)
     this.model.position.y = 0
     this.model.rotation.set(0, 0, 0)
-    // Restore the auto-calculated world scale (bone parenting altered it)
-    if (!this.config.buildModel) scaleToHeight(this.model, this.config.scale || 1)
+    // Restore the world scale (bone parenting altered it)
+    if (this.config.buildModel) this.model.scale.setScalar(1)
+    else if (this.config.scaleBy === 'length') scaleToLength(this.model, this.config.scale || 1)
+    else scaleToHeight(this.model, this.config.scale || 1)
     this.isActive = false
   }
 

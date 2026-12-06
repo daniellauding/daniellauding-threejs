@@ -12,11 +12,13 @@ import { scene, camera, renderer, registerCollidable, refreshCollidableFor } fro
 import { initChat, addChatMessage } from './ui/chat'
 import { initEmotePanel, emotePanel } from './ui/emotePanel'
 import { initMenu } from './ui/menu'
-import { initKeyboard, toggleFpsMode, isAiming, cancelAim } from './input/keyboard'
+import { initKeyboard, toggleFpsMode, isAiming, cancelAim, isFpsMode, cam, keys } from './input/keyboard'
+import { props } from './props'
 import { initTouch } from './input/touch'
 import { initGamepad } from './input/gamepad'
 import { initLoop, startLoop } from './loop'
 import { switchEnvironment, envState } from './environment'
+import { registerProp, propFor } from './props'
 
 // --- Player state ---
 const player = {
@@ -97,9 +99,14 @@ async function handleInteraction() {
     } else if (item.config.type === 'hold' && item.model) {
       // Detach from bone, drop in front of player
       const dropDir = new THREE.Vector3(Math.sin(player.facingYaw), 0, Math.cos(player.facingYaw))
-      const dropPos = player.position.clone().add(dropDir.multiplyScalar(DROP_DISTANCE))
+      const dropPos = player.position.clone().add(dropDir.multiplyScalar(item.config.carry ? 0.8 : DROP_DISTANCE))
       item.detach(scene, dropPos)
-      refreshCollidableFor(item.model)
+      const body = propFor(item)
+      if (body) {
+        // a prop is dropped from hand height and lands by itself
+        item.model.position.y = 0.9
+        body.vel.set(0, 0, 0)
+      } else refreshCollidableFor(item.model)
       if (isAiming()) cancelAim()
       addChatMessage(`* Dropped ${item.config.name}`, 'system-msg')
     }
@@ -144,6 +151,7 @@ async function handleInteraction() {
   } else if (nearest.config.type === 'hold') {
     // Attach to RightHand bone (confirmed exists via Playwright test)
     if (character.model && nearest.model) {
+      nearest.model.quaternion.identity()
       nearest.attachToBone(character.model, nearest.config.attachBone || 'RightHand')
       if (!nearest.isActive) {
         // Bone found but attachToBone didn't set isActive - force it
@@ -151,14 +159,37 @@ async function handleInteraction() {
       }
     }
     interactions.activeItem = nearest
+    // a small prop is just carried in the hand; the rifle gets its hold pose
+    if (nearest.config.carry) {
+      addChatMessage(`* Picked up ${nearest.config.name} (click to throw, G to drop)`, 'system-msg')
+      return
+    }
     await character.loadEmote(interactionAnims.rifleHold)
     character.playEmote(interactionAnims.rifleHold)
     addChatMessage(`* Picked up ${nearest.config.name}`, 'system-msg')
   }
 }
 
+/** Throw the carried prop forward (where the camera looks in first person) */
+function throwHeld() {
+  const item = interactions.activeItem
+  if (!item?.config.carry || !item.model) return
+  const hand = new THREE.Vector3()
+  item.model.getWorldPosition(hand)
+  const dir = new THREE.Vector3()
+  camera.getWorldDirection(dir)
+  if (!isFpsMode()) dir.set(Math.sin(player.facingYaw), 0.35, Math.cos(player.facingYaw)).normalize()
+  item.detach(scene, hand)
+  item.model.position.copy(hand)
+  const body = propFor(item)
+  if (body) body.vel.copy(dir.multiplyScalar(8)).add(new THREE.Vector3(player.velocity.x, 1.5, player.velocity.z))
+  item.isActive = false
+  interactions.activeItem = null
+  addChatMessage(`* Threw ${item.config.name}`, 'system-msg')
+}
+
 // --- Wire up modules (keydown order matters: keyboard → emote panel → chat → menu) ---
-initKeyboard({ player, character, interactions, interactionAnims, handleInteraction })
+initKeyboard({ player, character, interactions, interactionAnims, handleInteraction, throwHeld })
 initTouch()
 initGamepad()
 initEmotePanel({ triggerEmote })
@@ -193,10 +224,12 @@ character.load(scene, {
   for (const item of interactableItems) {
     interactions.add(item)
 
-    // Register for collision — skipped while in use, refreshed when dropped/dismounted
+    // Register for collision — skipped while in use, refreshed when dropped/dismounted.
+    // Small props are loose bodies instead: the player kicks them rather than bumping into them.
     if (item.model) {
       item.model.userData.skipWhenActive = item
-      registerCollidable(item.model)
+      if (item.config.carry) registerProp(item, !!item.config.rolls)
+      else registerCollidable(item.model)
     }
   }
 
@@ -215,6 +248,11 @@ character.load(scene, {
   loadingEl.textContent = 'Failed to load model'
   console.error(err)
 })
+
+// --- Test hook (?test=1): read-only access for the screenshot/QA scripts ---
+if (new URLSearchParams(location.search).has('test')) {
+  ;(window as unknown as { __game: unknown }).__game = { THREE, scene, camera, player, character, interactions, interactionState, handleInteraction, throwHeld, cam, keys, props, toggleFpsMode }
+}
 
 // --- Start the game loop ---
 initLoop({ player, character, interactions, state: interactionState, env: envState })

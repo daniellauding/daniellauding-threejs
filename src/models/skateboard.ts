@@ -2,9 +2,11 @@ import * as THREE from 'three'
 
 // Procedural skateboard, built at real-world scale (meters).
 // Forward = +Z (matches player.facingYaw convention). Deck top ≈ 0.11m.
-export function buildSkateboard(): THREE.Group {
+export function buildSkateboard(scale = 1): THREE.Group {
   const board = new THREE.Group()
   board.name = 'Skateboard'
+  // a touch larger than a real deck reads better next to the character (1.15 ≈ 0.98 m)
+  board.scale.setScalar(scale)
 
   const deckMat = new THREE.MeshStandardMaterial({ color: 0x8b5a2b, roughness: 0.6, metalness: 0.05 })
   const gripMat = new THREE.MeshStandardMaterial({ color: 0x1c1c1c, roughness: 0.95 })

@@ -108,12 +108,26 @@ export interface Collidable {
 }
 export const collidables: Collidable[] = []
 
+/**
+ * Footprint radius around the object's centre on the floor. For a single mesh it
+ * is the farthest vertex in x/z (so a spinning cube keeps its corners out of the
+ * player); otherwise half the larger side of the bounding box.
+ */
+function footprintRadius(obj: THREE.Object3D, box: THREE.Box3) {
+  const mesh = obj as THREE.Mesh
+  const pos = mesh.isMesh ? (mesh.geometry?.getAttribute('position') as THREE.BufferAttribute | undefined) : undefined
+  if (pos && Math.abs(mesh.rotation.x) < 1e-3 && Math.abs(mesh.rotation.z) < 1e-3) {
+    let r = 0
+    for (let i = 0; i < pos.count; i++) r = Math.max(r, Math.hypot(pos.getX(i), pos.getZ(i)))
+    return r * Math.max(mesh.scale.x, mesh.scale.z)
+  }
+  return Math.max(box.max.x - box.min.x, box.max.z - box.min.z) * 0.5
+}
+
 function refreshCollidable(c: Collidable) {
   c.box.setFromObject(c.obj)
   c.box.getCenter(c.center)
-  const sx = c.box.max.x - c.box.min.x
-  const sz = c.box.max.z - c.box.min.z
-  c.radius = Math.max(sx, sz) * 0.5
+  c.radius = footprintRadius(c.obj, c.box)
 }
 
 export function registerCollidable(obj: THREE.Object3D) {
@@ -126,15 +140,14 @@ export function refreshCollidableFor(obj: THREE.Object3D) {
   const c = collidables.find(c => c.obj === obj)
   if (c) refreshCollidable(c)
 }
+// Sized against the 1.7 m character: things to stand next to, climb (the cube)
+// or walk round. The ball, cone and ring are pick-up props (src/data/interactables.ts).
 const shapes = [
-  { geo: new THREE.BoxGeometry(2, 2, 2), pos: [8, 1, -5], color: 0xff6b6b },
-  { geo: new THREE.SphereGeometry(1.2, 32, 32), pos: [-6, 1.2, -8], color: 0x6bcfff },
-  { geo: new THREE.ConeGeometry(1, 3, 8), pos: [4, 1.5, -12], color: 0x6bff8b },
-  { geo: new THREE.TorusGeometry(1, 0.4, 16, 32), pos: [-10, 1.5, 3], color: 0xffb86b },
-  { geo: new THREE.CylinderGeometry(0.8, 0.8, 4, 16), pos: [12, 2, -15], color: 0xd66bff },
-  { geo: new THREE.OctahedronGeometry(1.5), pos: [-4, 1.5, -18], color: 0xff6bdb },
-  { geo: new THREE.IcosahedronGeometry(1.2), pos: [15, 1.2, 5], color: 0x6bffd6 },
-  { geo: new THREE.TorusKnotGeometry(1, 0.3, 64, 16), pos: [-12, 2, -12], color: 0xffff6b },
+  { geo: new THREE.BoxGeometry(0.9, 0.9, 0.9), pos: [8, 0.45, -5], color: 0xff6b6b },
+  { geo: new THREE.CylinderGeometry(0.35, 0.35, 1.6, 16), pos: [12, 0.8, -15], color: 0xd66bff },
+  { geo: new THREE.OctahedronGeometry(0.6), pos: [-4, 0.6, -18], color: 0xff6bdb },
+  { geo: new THREE.IcosahedronGeometry(0.5), pos: [15, 0.5, 5], color: 0x6bffd6 },
+  { geo: new THREE.TorusKnotGeometry(0.42, 0.13, 64, 16), pos: [-12, 0.75, -12], color: 0xffff6b },
 ] as const
 
 shapes.forEach(({ geo, pos, color }) => {

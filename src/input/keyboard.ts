@@ -345,10 +345,10 @@ export function initKeyboard(deps: KeyboardDeps) {
       aiming = true
       camera.fov = 30
       camera.updateProjectionMatrix()
-      // Switch to aim animation (re-check state after await: rapid release or drop may have happened)
+      // Aim pose on the upper body, legs keep walking (re-check state after await: rapid release or drop may have happened)
       await character.loadEmote(interactionAnims.rifleAim)
       if (aiming && interactions.activeItem?.config.type === 'hold') {
-        character.playEmote(interactionAnims.rifleAim)
+        void character.setUpperBody(interactionAnims.rifleAim)
       }
     }
   })
@@ -357,10 +357,10 @@ export function initKeyboard(deps: KeyboardDeps) {
       aiming = false
       camera.fov = fpsMode ? 90 : 60
       camera.updateProjectionMatrix()
-      // Back to hold animation (re-check state after await: re-aim or drop may have happened)
+      // Back to the hold pose (re-check state after await: re-aim or drop may have happened)
       await character.loadEmote(interactionAnims.rifleHold)
       if (!aiming && interactions.activeItem?.config.type === 'hold') {
-        character.playEmote(interactionAnims.rifleHold)
+        void character.setUpperBody(interactionAnims.rifleHold)
       }
     }
   })

@@ -82,6 +82,7 @@ async function handleInteraction() {
     item.isActive = false
     interactions.activeItem = null
     character.stopEmote()
+    void character.setUpperBody(null)
 
     if (interactionState.isSitting) {
       interactionState.isSitting = false
@@ -164,8 +165,8 @@ async function handleInteraction() {
       addChatMessage(`* Picked up ${nearest.config.name} (click to throw, G to drop)`, 'system-msg')
       return
     }
-    await character.loadEmote(interactionAnims.rifleHold)
-    character.playEmote(interactionAnims.rifleHold)
+    // hold pose on the upper body only: he still walks and runs with his own legs
+    await character.setUpperBody(interactionAnims.rifleHold)
     addChatMessage(`* Picked up ${nearest.config.name}`, 'system-msg')
   }
 }

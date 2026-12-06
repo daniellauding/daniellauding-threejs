@@ -3,8 +3,13 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { type AnimationDef } from './emotes'
 import { CHARACTER_HEIGHT, ROTATION_LERP_FACTOR } from './constants'
+import { keepTrousersOnLegs } from './skinFix'
+import { normalizeClip, lowerBodyClip, upperBodyClip } from './clips'
 
 export type AnimationState = 'idle' | 'walk' | 'run' | 'jump' | 'crouchIdle' | 'crouchWalk' | 'prone'
+
+/** States whose legs carry an upper-body layer (the rifle); prone and emotes take the whole body */
+const LAYERED_STATES = new Set(['idle', 'walk', 'run', 'jump', 'crouchIdle', 'crouchWalk'])
 
 export class Character {
   model: THREE.Object3D | null = null
@@ -16,6 +21,14 @@ export class Character {
   private fadeDuration = 0.25
   modelOffset = new THREE.Vector3()
   private loader = new GLTFLoader()
+  /** The action actually playing for currentState (the full clip, or its legs under an upper layer) */
+  private currentAction: THREE.AnimationAction | null = null
+  /** Upper-body layer (rifle hold/aim): spine, arms and head from this clip, legs from locomotion */
+  private upper: { key: string; action: THREE.AnimationAction } | null = null
+  private layerActions = new Map<string, THREE.AnimationAction>()
+  private upperOn = false
+  private upperCalls = 0
+  private restHips = new THREE.Quaternion()
 
   async load(
     scene: THREE.Scene,
@@ -38,14 +51,21 @@ export class Character {
     )
     this.model.position.copy(this.modelOffset)
 
+    // ?skin=orig keeps the model's own weights (to compare against the fix)
+    const keepSkin = new URLSearchParams(location.search).get('skin') === 'orig'
     this.model.traverse((child) => {
       if ((child as THREE.Mesh).isMesh) {
         child.castShadow = true
         child.receiveShadow = true
       }
+      if ((child as THREE.SkinnedMesh).isSkinnedMesh && !keepSkin) {
+        const r = keepTrousersOnLegs(child as THREE.SkinnedMesh)
+        console.log(`Skin: ${r.trouser} trouser vertices freed from the arms, ${r.ripped} hand–trouser triangles ripped (+${r.added} vertices)`)
+      }
     })
 
     scene.add(this.model)
+    this.restHips.copy(this.model.getObjectByName('Hips')?.quaternion ?? this.restHips)
     this.mixer = new THREE.AnimationMixer(this.model)
 
     // Listen for emote finish
@@ -57,9 +77,10 @@ export class Character {
     })
 
     if (idleGltf.animations.length > 0) {
-      const idleAction = this.mixer.clipAction(idleGltf.animations[0])
+      const idleAction = this.mixer.clipAction(normalizeClip(idleGltf.animations[0]))
       this.actions.set('idle', idleAction)
       idleAction.play()
+      this.currentAction = idleAction
     }
 
     const otherStates = Object.entries(animationPaths).filter(([state]) => state !== 'idle')
@@ -67,7 +88,7 @@ export class Character {
       try {
         const gltf = await this.loadGLTF(this.loader, path)
         if (gltf.animations.length > 0) {
-          const action = this.mixer!.clipAction(gltf.animations[0])
+          const action = this.mixer!.clipAction(normalizeClip(gltf.animations[0]))
           this.actions.set(state, action)
           console.log(`Animation "${state}" loaded`)
         }
@@ -90,7 +111,7 @@ export class Character {
     try {
       const gltf = await this.loadGLTF(this.loader, `/models/animations/${emote.file}`)
       if (gltf.animations.length > 0 && this.mixer) {
-        const action = this.mixer.clipAction(gltf.animations[0])
+        const action = this.mixer.clipAction(normalizeClip(gltf.animations[0]))
         this.actions.set(key, action)
       }
     } catch (err) {
@@ -99,18 +120,12 @@ export class Character {
   }
 
   /**
-   * Play an emote animation
+   * Play an emote animation (whole body: an upper-body layer rests meanwhile)
    */
   playEmote(emote: AnimationDef) {
     const key = `emote:${emote.command}`
     const action = this.actions.get(key)
     if (!action) return
-
-    // Fade out current
-    const currentAction = this.actions.get(this.currentState)
-    if (currentAction) currentAction.fadeOut(this.fadeDuration)
-
-    action.reset().fadeIn(this.fadeDuration).play()
 
     if (emote.loop) {
       action.setLoop(THREE.LoopRepeat, Infinity)
@@ -118,9 +133,11 @@ export class Character {
       action.setLoop(THREE.LoopOnce, 1)
       action.clampWhenFinished = true
     }
+    this.fadeTo(action)
 
     this.currentState = key
     this.playingEmote = true
+    this.syncUpper()
   }
 
   /**
@@ -136,16 +153,8 @@ export class Character {
   setState(newState: string) {
     if (newState === this.currentState) return
 
-    const currentAction = this.actions.get(this.currentState)
-    const newAction = this.actions.get(newState)
-
+    const newAction = this.actionFor(newState)
     if (!newAction) return
-
-    if (currentAction) {
-      currentAction.fadeOut(this.fadeDuration)
-    }
-
-    newAction.reset().fadeIn(this.fadeDuration).play()
 
     if (newState === 'jump') {
       newAction.setLoop(THREE.LoopOnce, 1)
@@ -153,9 +162,91 @@ export class Character {
     } else {
       newAction.setLoop(THREE.LoopRepeat, Infinity)
     }
+    this.fadeTo(newAction)
 
     this.currentState = newState
     this.playingEmote = false
+    this.syncUpper()
+  }
+
+  /**
+   * Layer an upper-body pose (rifle hold/aim) over whatever the legs are doing, or
+   * remove it (null). Only spine, arms and head come from this clip: he walks, runs,
+   * crouches and jumps with his own legs instead of the clip's (rifle-hold is a
+   * charge-in-place loop – played whole, it ran in place while he stood still).
+   */
+  async setUpperBody(def: AnimationDef | null) {
+    if (!this.mixer) return
+    const call = ++this.upperCalls // a later call (e.g. a quick drop) wins over this one's load
+    if (!def) {
+      if (!this.upper) return
+      if (this.upperOn) this.upper.action.fadeOut(this.fadeDuration)
+      this.upper = null
+      this.upperOn = false
+      this.refreshLegs()
+      return
+    }
+    const key = `upper:${def.command}`
+    if (this.upper?.key === key) return
+    await this.loadEmote(def)
+    const full = this.actions.get(`emote:${def.command}`)
+    if (!full || !this.mixer || call !== this.upperCalls) return
+    let action = this.layerActions.get(key)
+    if (!action) {
+      const firstSpine = this.model?.getObjectByName('Hips')?.children.find((c) => /spine/i.test(c.name))?.name ?? 'Spine02'
+      action = this.mixer.clipAction(upperBodyClip(full.getClip(), this.restHips, firstSpine))
+      action.setLoop(THREE.LoopRepeat, Infinity)
+      this.layerActions.set(key, action)
+    }
+    if (this.upper) this.upper.action.fadeOut(this.fadeDuration)
+    this.upper = { key, action }
+    if (this.playingEmote && !this.lockedEmote) this.stopEmote() // picking up mid-dance ends the dance
+    this.refreshLegs()
+    this.syncUpper(true)
+  }
+
+  /** The action for a state: its full clip, or only its legs when an upper layer is on */
+  private actionFor(state: string): THREE.AnimationAction | undefined {
+    const full = this.actions.get(state)
+    if (!full || !this.upper || !LAYERED_STATES.has(state) || !this.mixer) return full
+    const key = `lower:${state}`
+    let lower = this.layerActions.get(key)
+    if (!lower) {
+      lower = this.mixer.clipAction(lowerBodyClip(full.getClip()))
+      this.layerActions.set(key, lower)
+    }
+    return lower
+  }
+
+  /** Swap the current state between its full clip and its legs-only clip, keeping its time */
+  private refreshLegs() {
+    const next = this.actionFor(this.currentState)
+    const prev = this.currentAction
+    if (!next || next === prev) return
+    next.setLoop(prev?.loop ?? THREE.LoopRepeat, prev?.repetitions ?? Infinity)
+    next.clampWhenFinished = prev?.clampWhenFinished ?? false
+    next.reset()
+    if (prev) next.time = prev.time
+    next.fadeIn(this.fadeDuration).play()
+    prev?.fadeOut(this.fadeDuration)
+    this.currentAction = next
+  }
+
+  /** The upper layer plays under layered states and rests under emotes and prone */
+  private syncUpper(restart = false) {
+    if (!this.upper) return
+    const a = this.upper.action
+    const on = LAYERED_STATES.has(this.currentState)
+    if (on && (restart || !this.upperOn)) a.reset().fadeIn(this.fadeDuration).play()
+    else if (!on && this.upperOn) a.fadeOut(this.fadeDuration)
+    this.upperOn = on
+  }
+
+  private fadeTo(next: THREE.AnimationAction) {
+    const prev = this.currentAction
+    if (prev && prev !== next) prev.fadeOut(this.fadeDuration)
+    next.reset().fadeIn(this.fadeDuration).play()
+    this.currentAction = next
   }
 
   updateFromMovement(speed: number, isGrounded: boolean, isCrouching: boolean, isSprinting: boolean, isProne: boolean) {

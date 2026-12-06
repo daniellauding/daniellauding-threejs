@@ -4,6 +4,9 @@ import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 import { type AnimationDef } from './emotes'
 import { CHARACTER_HEIGHT, ROTATION_LERP_FACTOR } from './constants'
 import { keepTrousersOnLegs } from './skinFix'
+/** How far the prone (sleeping) clip's body sits above the floor, metres at 1.7 m height */
+const PRONE_DROP = 0.96
+
 import { normalizeClip, lowerBodyClip, upperBodyClip } from './clips'
 
 export type AnimationState = 'idle' | 'walk' | 'run' | 'jump' | 'crouchIdle' | 'crouchWalk' | 'prone'
@@ -55,6 +58,7 @@ export class Character {
   lockedEmote = false // true = don't cancel emote on movement (sit/ride)
   private fadeDuration = 0.25
   modelOffset = new THREE.Vector3()
+  private proneDrop = 0
   private loader = new GLTFLoader()
   /**
    * Base layer: every full-body state is an entry with a weight that moves linearly
@@ -438,9 +442,11 @@ export class Character {
 
   setPosition(x: number, y: number, z: number) {
     if (!this.model) return
+    // The sleeping clip lies on a bed about a metre up: lower him onto the floor while prone
+    this.proneDrop += ((this.currentState === 'prone' ? PRONE_DROP : 0) - this.proneDrop) * 0.15
     this.model.position.set(
       x + this.modelOffset.x,
-      y + this.modelOffset.y,
+      y + this.modelOffset.y - this.proneDrop,
       z + this.modelOffset.z
     )
   }

@@ -47,8 +47,10 @@ src/maps/
   stairs going down, slide along walls, stop under ceilings. Ramps are invisible 12 cm steps under the slope.
 - Shots: the merged meshes (not leaves, water or flames) join the weapons' hit list, so walls stop
   bullets and windows let them through.
-- Draw calls: one mesh per material (≈ 6–8) plus water and fire. Arena 1 measures 55–78 draw calls in
-  play (budget 150), ≈ 16k triangles of map; Outpost ≈ 49 calls, ≈ 12k triangles. The playground is 53.
+- Draw calls: one mesh per material (≈ 6–8) plus water and fire, plus one InstancedMesh per CC0 model
+  and colour set. Arena 1 measures 57–83 draw calls in play (budget 150), ≈ 33k triangles of map
+  (16k before the models); Outpost ≈ 66 calls, ≈ 54k triangles (49 and 12k before). The playground is 53.
+  Models download once: Arena 1 37 kB, Outpost 127 kB.
 
 ## The format (v1)
 

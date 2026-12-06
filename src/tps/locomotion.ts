@@ -6,7 +6,7 @@ import { joystick } from '../input/touch'
 import { TURN_SPEED } from '../constants'
 import type { PlayerState } from '../loop'
 import {
-  motion, STAMINA_DRAIN, STAMINA_REGEN, STAMINA_DELAY, STAMINA_RECOVER, GROUND_ACCEL, AIR_ACCEL, ADS_SPEED,
+  motion, STAMINA_DRAIN, STAMINA_REGEN, STAMINA_DELAY, STAMINA_RECOVER, GROUND_ACCEL, AIR_ACCEL, CARRY_ACCEL, ADS_SPEED,
   SLIDE_SPEED, SLIDE_FRICTION, SLIDE_TIME, SLIDE_END_SPEED, SLIDE_MIN_SPEED, COYOTE_TIME, JUMP_BUFFER,
   MANTLE_MIN, MANTLE_MAX, MANTLE_REACH,
 } from './state'
@@ -24,6 +24,9 @@ export interface LocoDeps {
   state: { isSitting: boolean; isRiding: boolean; ridingItem: Interactable | null }
   mount: MountSystem
 }
+
+/** Forward ray heights above the feet for the ledge test: knee and waist */
+const LEDGE_RAYS = [0.35, 0.9] as const
 
 // scratch
 const camForward = new THREE.Vector3()
@@ -60,7 +63,7 @@ function findLedge(player: PlayerState, dir: THREE.Vector3, maxRise: number): bo
   let bestD = Infinity
   let top = 0
   let bestBox: THREE.Box3 | null = null
-  for (const h of [0.35, 0.9]) {
+  for (const h of LEDGE_RAYS) {
     _ray.origin.set(player.position.x, player.position.y + h, player.position.z)
     _ray.direction.copy(dir)
     for (const c of collidables) {
@@ -243,7 +246,9 @@ export function stepMovement(dt: number, d: LocoDeps) {
       (isAiming() ? ADS_SPEED : 1) * rideMultiplier
     const tx = moveDir.x * speed * inputAmount
     const tz = moveDir.z * speed * inputAmount
-    const k = 1 - Math.exp(-(player.isGrounded ? GROUND_ACCEL : AIR_ACCEL) * dt)
+    if (motion.carryT > 0) motion.carryT -= dt
+    const grip = player.isGrounded ? (motion.carryT > 0 ? CARRY_ACCEL : GROUND_ACCEL) : AIR_ACCEL
+    const k = 1 - Math.exp(-grip * dt)
     // in the air with no input he keeps his momentum (a dismount or slide-jump carries on)
     if (player.isGrounded || inputAmount > 0) {
       player.velocity.x += (tx - player.velocity.x) * k
@@ -252,8 +257,8 @@ export function stepMovement(dt: number, d: LocoDeps) {
   }
 
   // --- jump: buffered press, coyote time after leaving an edge; mantle when a ledge is in reach
+  // (the buffer counts down after the check, so a press survives into the frame he lands in)
   if (jumpPressed) motion.jumpBuffer = JUMP_BUFFER
-  else if (motion.jumpBuffer > 0) motion.jumpBuffer -= dt
   if (player.isGrounded) motion.coyote = COYOTE_TIME
   else if (motion.coyote > 0) motion.coyote -= dt
 
@@ -272,6 +277,7 @@ export function stepMovement(dt: number, d: LocoDeps) {
       motion.crouchToggle = false
     }
   }
+  if (!jumpPressed && motion.jumpBuffer > 0) motion.jumpBuffer -= dt
   // in the air, pushing into a ledge at chest height: climb it
   if (!player.isGrounded && !mounted && inputAmount > 0.1 && player.velocity.y < 4 && findLedge(player, moveDir, 1.5)) {
     startMantle(player)

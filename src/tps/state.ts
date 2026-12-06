@@ -18,6 +18,9 @@ export const STAMINA_RECOVER = 0.3
 /** Ground and air acceleration towards the wanted velocity (1/s) */
 export const GROUND_ACCEL = 14
 export const AIR_ACCEL = 4
+/** Ground grip right after a dismount (momentum carries) and how long it lasts */
+export const CARRY_ACCEL = 1.2
+export const CARRY_TIME = 0.8
 /** Walk speed factor while aiming down sights */
 export const ADS_SPEED = 0.6
 
@@ -62,6 +65,8 @@ export const motion = {
   slideDir: new THREE.Vector3(),
   coyote: 0,
   jumpBuffer: 0,
+  /** After a dismount: ground grip is low for a moment, so he carries the horse's speed */
+  carryT: 0,
   prevJump: false,
   mantle: {
     t: 0,

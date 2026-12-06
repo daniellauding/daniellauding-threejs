@@ -169,12 +169,14 @@ export function tpsPose(dt: number) {
 
 const _q = new THREE.Quaternion()
 const _l = new THREE.Vector3()
+const THIGHS = ['LeftUpLeg', 'RightUpLeg'] as const
+const KNEES = ['LeftLeg', 'RightLeg'] as const
 /** Slide: lean the seated pose back, legs out along the ground */
 function poseSlide(yaw: number, k: number) {
   _l.set(Math.cos(yaw), 0, -Math.sin(yaw)) // his left
   if (bones.Hips) rotateWorld(bones.Hips, _q.setFromAxisAngle(_l, -0.75 * k))
-  for (const n of ['LeftUpLeg', 'RightUpLeg']) if (bones[n]) rotateWorld(bones[n], _q.setFromAxisAngle(_l, 0.95 * k))
-  for (const n of ['LeftLeg', 'RightLeg']) if (bones[n]) rotateWorld(bones[n], _q.setFromAxisAngle(_l, -0.9 * k))
+  for (const n of THIGHS) if (bones[n]) rotateWorld(bones[n], _q.setFromAxisAngle(_l, 0.95 * k))
+  for (const n of KNEES) if (bones[n]) rotateWorld(bones[n], _q.setFromAxisAngle(_l, -0.9 * k))
   // chest back up a little: he looks where he slides
   if (bones.Spine01) rotateWorld(bones.Spine01, _q.setFromAxisAngle(_l, 0.35 * k))
 }

@@ -26,6 +26,7 @@ const SHOULDER_FAR = 12
 /** The arm keeps this far from what it hits */
 const PROBE = 0.2
 const BLEND_TIME = 0.18
+const ADS_TIME = 0.16
 
 const smoothstep = (a: number, b: number, x: number) => {
   const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
@@ -51,7 +52,9 @@ export interface RigInput {
 export const rig = {
   /** 0 = third person, 1 = first person (eased) */
   fp: 0,
+  /** ADS zoom 0..1 (eased) and its linear ramp */
   ads: 0,
+  adsT: 0,
   sprint: 0,
   slide: 0,
   mount: 0,
@@ -101,7 +104,9 @@ export function updateCamera(dt: number, p: RigInput) {
   const firstPerson = !cam.thirdPerson
   rig.fp = THREE.MathUtils.clamp(rig.fp + (firstPerson ? dt : -dt) / BLEND_TIME, 0, 1)
   const fp = rig.fp * rig.fp * (3 - 2 * rig.fp)
-  rig.ads = approach(rig.ads, p.aiming ? 1 : 0, 12, dt)
+  // ADS: a fixed-time ramp (smoothstepped below), so it eases the same at any frame rate
+  rig.adsT = THREE.MathUtils.clamp(rig.adsT + (p.aiming ? dt : -dt) / ADS_TIME, 0, 1)
+  rig.ads = rig.adsT * rig.adsT * (3 - 2 * rig.adsT)
   rig.sprint = approach(rig.sprint, p.sprinting && p.speed > 9 ? 1 : 0, 6, dt)
   rig.slide = approach(rig.slide, p.sliding ? 1 : 0, 10, dt)
   rig.mount = approach(rig.mount, p.mounted ? 1 : 0, 4, dt)
@@ -142,9 +147,9 @@ export function updateCamera(dt: number, p: RigInput) {
   // spring arm: shorten when something is in the way, ease back out
   const len = _offset.length()
   _dir.copy(_offset).divideScalar(Math.max(len, 1e-6))
-  const free = Math.max(0.3, castArm(_look, _dir, len) - PROBE * 0.5)
-  rig.armMax = Math.min(len, free)
-  rig.armBlocked = free < len - 0.01
+  const hitAt = castArm(_look, _dir, len)
+  rig.armBlocked = hitAt < len
+  rig.armMax = rig.armBlocked ? Math.max(0.3, hitAt - PROBE * 0.5) : len
   if (rig.armMax < rig.arm) rig.arm = rig.armMax
   else rig.arm = approach(rig.arm, rig.armMax, 5, dt)
   _tpPos.copy(_look).addScaledVector(_dir, rig.arm)

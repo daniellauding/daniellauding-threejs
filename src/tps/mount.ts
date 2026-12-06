@@ -4,7 +4,7 @@ import type { AnimationDef } from '../emotes'
 import { rotateWorld, twoBoneIK } from '../me/ik'
 import { buildHorse, animateHorse, SADDLE_Y, type Horse } from './horse'
 import {
-  mountState, motion, MOUNT_CAST, MOUNT_SPEED, MOUNT_ACCEL, MOUNT_BRAKE, MOUNT_TURN_SLOW, MOUNT_TURN_FAST,
+  mountState, motion, CARRY_TIME, MOUNT_CAST, MOUNT_SPEED, MOUNT_ACCEL, MOUNT_BRAKE, MOUNT_TURN_SLOW, MOUNT_TURN_FAST,
 } from './state'
 import { setCast, failCast } from './hud'
 
@@ -26,6 +26,9 @@ const POP_IN = 0.28
 const POP_OUT = 0.22
 
 const UP = new THREE.Vector3(0, 1, 0)
+const THIGHS = [['LeftUpLeg', -1], ['RightUpLeg', 1]] as const
+const KNEES = ['LeftLeg', 'RightLeg'] as const
+const ARMS = [['LeftArm', 'LeftForeArm', 'LeftHand', -1], ['RightArm', 'RightForeArm', 'RightHand', 1]] as const
 const _q = new THREE.Quaternion()
 const _fwd = new THREE.Vector3()
 const _right = new THREE.Vector3()
@@ -123,6 +126,7 @@ export class MountSystem {
     const { character } = this.deps
     mountState.phase = 'none'
     motion.phase = this.deps.player.isGrounded ? 'ground' : 'air'
+    motion.carryT = CARRY_TIME
     character.lockedEmote = false
     character.stopEmote()
     this.leaving = true
@@ -198,20 +202,20 @@ export class MountSystem {
     _fwd.set(Math.sin(yaw), 0, Math.cos(yaw))
     _right.set(-Math.cos(yaw), 0, Math.sin(yaw)) // his right
     // thighs: down from the chair's horizontal, then apart
-    for (const [name, side] of [['LeftUpLeg', -1], ['RightUpLeg', 1]] as const) {
+    for (const [name, side] of THIGHS) {
       const leg = b[name]
       if (!leg) continue
       rotateWorld(leg, _q.setFromAxisAngle(_right, 0.55))
       rotateWorld(leg, _q.setFromAxisAngle(_fwd, -0.42 * side))
     }
-    for (const name of ['LeftLeg', 'RightLeg']) {
+    for (const name of KNEES) {
       const knee = b[name]
       if (knee) rotateWorld(knee, _q.setFromAxisAngle(_right, -0.35))
     }
     // hands on the reins, just ahead of the saddle horn
     const h = this.horse
     h.root.updateMatrixWorld(true)
-    for (const [arm, fore, hand, side] of [['LeftArm', 'LeftForeArm', 'LeftHand', -1], ['RightArm', 'RightForeArm', 'RightHand', 1]] as const) {
+    for (const [arm, fore, hand, side] of ARMS) {
       if (!b[arm] || !b[fore] || !b[hand]) continue
       _t.set(0.11 * -side, h.reins.y - 0.12, 0.32)
       h.body.localToWorld(_t)

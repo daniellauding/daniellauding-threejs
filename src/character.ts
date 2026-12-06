@@ -12,6 +12,7 @@ export type AnimationState = 'idle' | 'walk' | 'run' | 'jump' | 'crouchIdle' | '
 const LAYERED_STATES = new Set(['idle', 'walk', 'run', 'jump', 'crouchIdle', 'crouchWalk'])
 
 interface BaseEntry {
+  key: string
   /** The full clip, or its legs only while an upper layer is on */
   action: THREE.AnimationAction
   w: number
@@ -61,6 +62,10 @@ export class Character {
    * idle/walk/run (and crouchIdle/crouchWalk) are blended by speed instead of swapped.
    */
   private base = new Map<string, BaseEntry>()
+  /** Same entries as a flat list (iterated every frame without allocating) */
+  private baseList: BaseEntry[] = []
+  /** Locomotion target weights, reused every frame */
+  private locoW: Record<(typeof LOCO_STATES)[number], number> = { idle: 0, walk: 0, run: 0, crouchIdle: 0, crouchWalk: 0 }
   /** Loop direction of the walk/run clips: -1 plays them backwards (backpedal while strafing) */
   private locoDir = 1
   /** Upper-body layer (rifle hold/aim): spine, arms and head from this clip, legs from locomotion */
@@ -120,7 +125,9 @@ export class Character {
       const idleAction = this.mixer.clipAction(normalizeClip(idleGltf.animations[0]))
       this.actions.set('idle', idleAction)
       idleAction.play()
-      this.base.set('idle', { action: idleAction, w: 1, target: 1 })
+      const e: BaseEntry = { key: 'idle', action: idleAction, w: 1, target: 1 }
+      this.base.set('idle', e)
+      this.baseList.push(e)
     }
 
     const otherStates = Object.entries(animationPaths).filter(([state]) => state !== 'idle')
@@ -252,8 +259,8 @@ export class Character {
 
   /** Swap every layered base entry between its full clip and its legs-only clip, keeping its time */
   private refreshLegs() {
-    for (const [state, e] of this.base) {
-      const next = this.actionFor(state)
+    for (const e of this.baseList) {
+      const next = this.actionFor(e.key)
       const prev = e.action
       if (!next || next === prev) continue
       next.reset()
@@ -286,12 +293,13 @@ export class Character {
     if (e) return e
     const action = this.actionFor(state)
     if (!action) return undefined
-    e = { action, w: 0, target: 0 }
+    e = { key: state, action, w: 0, target: 0 }
     if (state === 'jump') {
       action.setLoop(THREE.LoopOnce, 1)
       action.clampWhenFinished = true
     } else if (!state.startsWith('emote:')) action.setLoop(THREE.LoopRepeat, Infinity)
     this.base.set(state, e)
+    this.baseList.push(e)
     return e
   }
 
@@ -308,7 +316,7 @@ export class Character {
 
   /** Fade to exactly one base state (emotes, jump, prone, sit) */
   private only(state: string, restart = false) {
-    for (const [k, e] of this.base) if (k !== state) e.target = 0
+    for (const e of this.baseList) if (e.key !== state) e.target = 0
     // jump starts over each time it comes on
     this.setTarget(state, 1, restart || (state === 'jump' && (this.base.get('jump')?.target ?? 0) === 0))
   }
@@ -316,7 +324,7 @@ export class Character {
   /** Move base weights towards their targets (one fade length for 0 → 1) */
   private stepBase(delta: number) {
     const step = delta / this.fadeDuration
-    for (const e of this.base.values()) {
+    for (const e of this.baseList) {
       if (e.w < e.target) e.w = Math.min(e.target, e.w + step)
       else if (e.w > e.target) e.w = Math.max(e.target, e.w - step)
       if (e.w <= 0 && e.target <= 0) {
@@ -354,14 +362,13 @@ export class Character {
     const m = smoothstep(0.4, 2.5, p.speed)
     const r = p.sprint ? smoothstep(9, 14, p.speed) : 0
     const c = p.crouch || p.slide ? 1 : 0
-    const w = {
-      idle: (1 - c) * (1 - m),
-      walk: (1 - c) * m * (1 - r),
-      run: (1 - c) * m * r,
-      crouchIdle: p.slide ? 1 : c * (1 - m),
-      crouchWalk: p.slide ? 0 : c * m,
-    }
-    for (const [k, e] of this.base) if (!(k in w)) e.target = 0
+    const w = this.locoW
+    w.idle = (1 - c) * (1 - m)
+    w.walk = (1 - c) * m * (1 - r)
+    w.run = (1 - c) * m * r
+    w.crouchIdle = p.slide ? 1 : c * (1 - m)
+    w.crouchWalk = p.slide ? 0 : c * m
+    for (const e of this.baseList) if (!(e.key in w)) e.target = 0
     let best = 'idle', bestW = -1
     for (const k of LOCO_STATES) {
       this.setTarget(k, w[k])
@@ -369,7 +376,7 @@ export class Character {
     }
     // clip pace follows the speed so the feet slide less; backwards while strafing back
     this.locoDir = p.backwards ? -1 : 1
-    const scale = (k: string, s: number) => { const e = this.base.get(k); if (e) e.action.timeScale = s }
+    const scale = this.scaleClip
     scale('walk', THREE.MathUtils.clamp(p.speed / WALK_REF, 0.6, 1.5) * this.locoDir)
     scale('run', THREE.MathUtils.clamp(p.speed / RUN_REF, 0.75, 1.4) * this.locoDir)
     scale('crouchWalk', THREE.MathUtils.clamp(p.speed / CROUCH_REF, 0.6, 1.6) * this.locoDir)
@@ -380,10 +387,15 @@ export class Character {
     }
   }
 
+  private scaleClip = (k: string, s: number) => {
+    const e = this.base.get(k)
+    if (e) e.action.timeScale = s
+  }
+
   /** Weight of each base state right now (for QA and the snapshot) */
   baseWeights(): Record<string, number> {
     const out: Record<string, number> = {}
-    for (const [k, e] of this.base) if (e.w > 0.001) out[k] = +e.w.toFixed(3)
+    for (const e of this.baseList) if (e.w > 0.001) out[e.key] = +e.w.toFixed(3)
     return out
   }
 

@@ -20,6 +20,7 @@ const HIP_YAW_MAX = 1.1
 const PITCH_MAX = 0.65
 
 const UP = new THREE.Vector3(0, 1, 0)
+const SPINE = ['Spine02', 'Spine01', 'Spine'] as const
 const _ray = new THREE.Ray()
 const _hit = new THREE.Vector3()
 const _q = new THREE.Quaternion()
@@ -105,7 +106,7 @@ export function applyBodyAim(p: BodyAimInput) {
     motion.aimPitch = pitch
     _left.set(Math.cos(yaw), 0, -Math.sin(yaw)) // his left; a negative turn round it lifts the chest
     const share = pitch * p.raise / 3
-    for (const name of ['Spine02', 'Spine01', 'Spine']) {
+    for (const name of SPINE) {
       const b = bones[name]
       if (b) rotateWorld(b, _q.setFromAxisAngle(_left, -share))
     }

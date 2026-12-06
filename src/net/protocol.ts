@@ -119,7 +119,8 @@ export type ClientMsg =
 
 // ---- server → client ----
 export type ServerMsg =
-  | { t: 'welcome'; v: number; id: string; self: PlayerInfo; spawn: V3; yaw: number; players: PlayerInfo[]; top: TopEntry[]; f?: number }
+  /** map: the room's map id (src/maps; absent from older servers = 'playground'). Lets the server rotate maps later */
+  | { t: 'welcome'; v: number; id: string; self: PlayerInfo; spawn: V3; yaw: number; players: PlayerInfo[]; top: TopEntry[]; f?: number; map?: string }
   | { t: 'join'; player: PlayerInfo }
   | { t: 'leave'; id: string; reason: 'left' | 'timeout' | 'kicked' }
   /** batched snapshots, server time in ms */

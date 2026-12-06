@@ -19,8 +19,10 @@ renderer.toneMapping = THREE.ACESFilmicToneMapping
 renderer.toneMappingExposure = 1.2
 
 // --- Lighting (warm sunset + cool fill) ---
-scene.add(new THREE.AmbientLight(0x6b5b8a, 1.0))
-scene.add(new THREE.HemisphereLight(0xffa86b, 0x2a2a5e, 0.6)) // warm sky, cool ground
+export const ambientLight = new THREE.AmbientLight(0x6b5b8a, 1.0)
+scene.add(ambientLight)
+export const hemiLight = new THREE.HemisphereLight(0xffa86b, 0x2a2a5e, 0.6) // warm sky, cool ground
+scene.add(hemiLight)
 
 export const dirLight = new THREE.DirectionalLight(0xffcc88, 2.5)
 dirLight.position.set(15, 25, 10)
@@ -35,11 +37,11 @@ dirLight.shadow.camera.top = 30
 dirLight.shadow.camera.bottom = -30
 scene.add(dirLight)
 
-const fillLight = new THREE.DirectionalLight(0x6b8aff, 0.6)
+export const fillLight = new THREE.DirectionalLight(0x6b8aff, 0.6)
 fillLight.position.set(-10, 8, -5)
 scene.add(fillLight)
 
-const rimLight = new THREE.DirectionalLight(0xff6b9d, 0.4)
+export const rimLight = new THREE.DirectionalLight(0xff6b9d, 0.4)
 rimLight.position.set(0, 3, -15)
 scene.add(rimLight)
 
@@ -105,6 +107,12 @@ export interface Collidable {
   box: THREE.Box3
   center: THREE.Vector3
   radius: number
+  /**
+   * A fixed map box (src/maps): walls, floors, steps. The loop's round push-out
+   * skips these; src/maps/runtime.ts resolves them as boxes (slide along walls,
+   * stand on tops, step up stairs). Camera, aim, mantle and grenades use them as is.
+   */
+  aabb?: boolean
 }
 export const collidables: Collidable[] = []
 
@@ -134,6 +142,21 @@ export function registerCollidable(obj: THREE.Object3D) {
   const c: Collidable = { obj, box: new THREE.Box3(), center: new THREE.Vector3(), radius: 0 }
   refreshCollidable(c)
   collidables.push(c)
+}
+
+/** A fixed box (map pieces): it never moves, so it is not refreshed */
+export function registerBox(box: THREE.Box3, obj: THREE.Object3D) {
+  const center = box.getCenter(new THREE.Vector3())
+  const c: Collidable = { obj, box, center, radius: Math.max(box.max.x - box.min.x, box.max.z - box.min.z) * 0.5, aabb: true }
+  collidables.push(c)
+  return c
+}
+
+/** Remove every collision entry for these objects (in place: the array is shared) */
+export function unregisterCollidables(objs: Set<THREE.Object3D>) {
+  let j = 0
+  for (let i = 0; i < collidables.length; i++) if (!objs.has(collidables[i].obj)) collidables[j++] = collidables[i]
+  collidables.length = j
 }
 
 export function refreshCollidableFor(obj: THREE.Object3D) {

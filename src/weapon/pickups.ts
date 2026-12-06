@@ -22,12 +22,16 @@ export interface Pickup {
   respawn: number
   /** seconds until it is back (0: there) */
   away: number
+  /** parked while a map is loaded (the playground's own pickups): not updated, not taken */
+  off?: boolean
 }
 
 const TOUCH = 1.15
 const SPIN = 1.6
 
 interface Spot { kind: PickupKind; weapon?: WeaponId; amount: number; at: [number, number]; respawn: number }
+/** A pickup placed by a map (src/maps), in world space */
+export interface PlacedSpot { kind: PickupKind; weapon?: WeaponId; amount: number; pos: THREE.Vector3; respawn: number }
 
 const SPOTS: Spot[] = [
   { kind: 'weapon', weapon: 'mg', amount: 40, at: [-18, 20], respawn: 10 },
@@ -47,32 +51,52 @@ export class Pickups {
   readonly list: Pickup[] = []
   private t = 0
 
+  private scene: THREE.Scene
+
   constructor(scene: THREE.Scene) {
-    for (const s of SPOTS) {
-      const root = new THREE.Group()
-      root.name = `pickup-${s.kind}${s.weapon ? '-' + s.weapon : ''}`
-      root.position.set(s.at[0], 0, s.at[1])
-      root.add(buildPickupBase(COLORS[s.kind]))
-      let model: THREE.Object3D
-      if (s.kind === 'health') model = buildHealthPickup()
-      else if (s.kind === 'ammo') model = buildAmmoPickup(s.weapon!)
-      else {
-        const m = buildWeaponModel(s.weapon!)!
-        // centre it over the ring, a little bigger than in the hand
-        const box = new THREE.Box3().setFromObject(m)
-        const c = box.getCenter(new THREE.Vector3())
-        m.position.sub(c)
-        const holder = new THREE.Group()
-        holder.add(m)
-        holder.scale.setScalar(s.weapon === 'gr' ? 2.4 : 1.1)
-        model = holder
-      }
-      model.position.y = 0.7
-      model.traverse((o) => { o.castShadow = true })
-      root.add(model)
-      scene.add(root)
-      this.list.push({ kind: s.kind, weapon: s.weapon, amount: s.amount, pos: root.position, root, model, respawn: s.respawn, away: 0 })
+    this.scene = scene
+    for (const s of SPOTS) this.list.push(this.build(s.kind, s.weapon, s.amount, new THREE.Vector3(s.at[0], 0, s.at[1]), s.respawn))
+  }
+
+  private build(kind: PickupKind, weapon: WeaponId | undefined, amount: number, at: THREE.Vector3, respawn: number): Pickup {
+    const root = new THREE.Group()
+    root.name = `pickup-${kind}${weapon ? '-' + weapon : ''}`
+    root.position.copy(at)
+    root.add(buildPickupBase(COLORS[kind]))
+    let model: THREE.Object3D
+    if (kind === 'health') model = buildHealthPickup()
+    else if (kind === 'ammo') model = buildAmmoPickup(weapon!)
+    else {
+      const m = buildWeaponModel(weapon!)!
+      // centre it over the ring, a little bigger than in the hand
+      const box = new THREE.Box3().setFromObject(m)
+      const c = box.getCenter(new THREE.Vector3())
+      m.position.sub(c)
+      const holder = new THREE.Group()
+      holder.add(m)
+      holder.scale.setScalar(weapon === 'gr' ? 2.4 : 1.1)
+      model = holder
     }
+    model.position.y = 0.7
+    model.traverse((o) => { o.castShadow = true })
+    root.add(model)
+    this.scene.add(root)
+    return { kind, weapon, amount, pos: root.position, root, model, respawn, away: 0 }
+  }
+
+  /** A map's pickups (src/maps); returns them so the map can take them away again */
+  place(spots: PlacedSpot[]): Pickup[] {
+    const added = spots.map((s) => this.build(s.kind, s.weapon, s.amount, s.pos, s.respawn))
+    this.list.push(...added)
+    return added
+  }
+
+  remove(gone: Pickup[]) {
+    const set = new Set(gone)
+    for (const p of gone) p.root.removeFromParent()
+    let j = 0
+    for (let i = 0; i < this.list.length; i++) if (!set.has(this.list[i])) this.list[j++] = this.list[i]
+    this.list.length = j
   }
 
   /**
@@ -82,6 +106,7 @@ export class Pickups {
   update(dt: number, feet: THREE.Vector3, canTouch: boolean, take: (p: Pickup) => boolean) {
     this.t += dt
     for (const p of this.list) {
+      if (p.off) continue
       if (p.away > 0) {
         p.away -= dt
         if (p.away <= 0) { p.away = 0; p.root.visible = true; p.model.scale.setScalar(0.01) }
@@ -92,7 +117,7 @@ export class Pickups {
       p.model.rotation.y += dt * SPIN
       p.model.position.y = 0.7 + Math.sin(this.t * 2 + p.pos.x) * 0.08
       if (!canTouch) continue
-      if (Math.hypot(feet.x - p.pos.x, feet.z - p.pos.z) > TOUCH || feet.y > 1.6) continue
+      if (Math.hypot(feet.x - p.pos.x, feet.z - p.pos.z) > TOUCH || feet.y - p.pos.y > 1.6 || p.pos.y - feet.y > 0.5) continue
       if (!take(p)) continue
       p.away = p.respawn
       p.root.visible = false

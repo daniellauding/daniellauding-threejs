@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import { Interactable, type InteractionManager } from '../interactable'
-import { registerCollidable, refreshCollidableFor } from '../scene'
+import { registerCollidable, refreshCollidableFor, unregisterCollidables } from '../scene'
 import { buildHorse, animateHorse, type Horse } from './horse'
 import type { MountSystem } from './mount'
 
@@ -17,7 +17,7 @@ const WALK = 2.2
 const TURN = 2.5
 const FLINCH = 0.55
 
-interface Placed {
+export interface Placed {
   horse: Horse
   item: Interactable
   home: THREE.Vector3
@@ -45,23 +45,43 @@ export class Stable {
   private riding: Placed | null = null
   private t = 0
 
+  private scene: THREE.Scene
+
   constructor(scene: THREE.Scene, interactions: InteractionManager, mount: MountSystem) {
+    this.scene = scene
     this.mount = mount
     this.interactions = interactions
-    for (const [x, z, yaw] of SPOTS) {
-      const horse = buildHorse()
-      horse.root.name = 'placed-horse'
-      const item = new Interactable({
-        name: 'Horse', type: 'mount', buildModel: () => horse.root,
-        promptText: 'Press G to ride', radius: 2.7,
-      })
-      void item.load(scene, new THREE.Vector3(x, 0, z))
-      horse.root.rotation.y = yaw
-      interactions.add(item)
-      horse.root.userData.skipWhenActive = item
-      registerCollidable(horse.root)
-      this.horses.push({ horse, item, home: new THREE.Vector3(x, 0, z), homeYaw: yaw, idleT: 0, phase: Math.random() * 6, flinchT: 0, returning: false, speed: 0 })
-    }
+    for (const [x, z, yaw] of SPOTS) this.place(x, 0, z, yaw)
+  }
+
+  /** A horse standing at a spot (the playground's two, or a map's); it walks back here */
+  place(x: number, y: number, z: number, yaw: number): Placed {
+    const horse = buildHorse()
+    horse.root.name = 'placed-horse'
+    const item = new Interactable({
+      name: 'Horse', type: 'mount', buildModel: () => horse.root,
+      promptText: 'Press G to ride', radius: 2.7,
+    })
+    void item.load(this.scene, new THREE.Vector3(x, y, z))
+    horse.root.rotation.y = yaw
+    this.interactions.add(item)
+    horse.root.userData.skipWhenActive = item
+    registerCollidable(horse.root)
+    const p: Placed = { horse, item, home: new THREE.Vector3(x, y, z), homeYaw: yaw, idleT: 0, phase: Math.random() * 6, flinchT: 0, returning: false, speed: 0 }
+    this.horses.push(p)
+    return p
+  }
+
+  /** Take placed horses away again (a map unloading); gets him off first if he is on one */
+  unplace(list: Placed[]) {
+    if (this.riding && list.includes(this.riding) && this.mount.mounted) this.mount.dismount('')
+    const gone = new Set(list)
+    const roots = new Set<THREE.Object3D>(list.map((p) => p.horse.root))
+    for (const p of list) p.horse.root.removeFromParent()
+    unregisterCollidables(roots)
+    const items = this.interactions.items
+    for (let i = items.length - 1; i >= 0; i--) if (list.some((p) => p.item === items[i])) items.splice(i, 1)
+    for (let i = this.horses.length - 1; i >= 0; i--) if (gone.has(this.horses[i])) this.horses.splice(i, 1)
   }
 
   /** The placed horse he is on, if any */

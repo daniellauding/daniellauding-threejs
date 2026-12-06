@@ -12,6 +12,7 @@ import { pollGamepad } from './input/gamepad'
 import { animateWater, type EnvironmentType } from './environment'
 import { updateProps } from './props'
 import type { Weapon } from './weapon'
+import { mapHooks } from './maps/hooks'
 
 export interface PlayerState {
   position: THREE.Vector3
@@ -130,6 +131,7 @@ function update(delta: number) {
   // Object collision (decorative + interactable objects) — cached registry, zero allocations
   const playerRadius = 0.5
   for (const c of ownsPosition ? NO_COLLIDABLES : collidables) {
+    if (c.aabb) continue // map boxes: src/maps (mapHooks.step below)
     // Skip items currently in use (held rifle, ridden board, occupied chair)
     const it = c.obj.userData.skipWhenActive as Interactable | undefined
     if (it && it.isActive) continue
@@ -162,6 +164,9 @@ function update(delta: number) {
       player.velocity.z *= COLLISION_DAMP
     }
   }
+
+  // A loaded map (src/maps): its boxes, water, jump pads, ladders, traps. Null on the playground.
+  mapHooks.step?.(player, delta, ownsPosition)
 
   // Loose props: fall, roll, get kicked
   updateProps(delta, player.position, player.velocity)

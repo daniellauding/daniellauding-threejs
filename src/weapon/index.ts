@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import type { Character } from '../character'
 import type { Interactable, InteractionManager } from '../interactable'
 import { scene, camera, ground, sceneObjects } from '../scene'
+import { mapHooks } from '../maps/hooks'
 import { cam, keys, isAiming } from '../input/keyboard'
 import { propFor } from '../props'
 import { twoBoneIK, rotateWorld } from '../me/ik'
@@ -340,6 +341,7 @@ export class Weapon {
     for (const o of sceneObjects) list.push(o)
     for (const it of this.deps.interactions.items) if (!it.isActive && it.model) list.push(it.model)
     list.push(ground)
+    for (const o of mapHooks.hitMeshes) list.push(o)
     return list
   }
 

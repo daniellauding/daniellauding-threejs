@@ -90,6 +90,8 @@ export class Arsenal {
   readonly hud: QuakeHud
   /** multiplayer spectator: no pickups, no HUD */
   spectator = false
+  /** A loaded map's spawn points (src/maps); null: back up at the playground's middle */
+  spawnHook: (() => { p: THREE.Vector3; yaw: number } | null) | null = null
   private d: ArsenalDeps
   private reloadT = -1
   private cooldown = 0
@@ -127,7 +129,7 @@ export class Arsenal {
     this.d = deps
     this.health = new Health({
       player: deps.player,
-      spawn: () => ({ p: new THREE.Vector3(0, 0, 0), yaw: 0 }),
+      spawn: () => this.spawnHook?.() ?? ({ p: new THREE.Vector3(0, 0, 0), yaw: 0 }),
     })
     this.hud = new QuakeHud((w) => this.select(w))
     this.projectiles = new Projectiles(scene, this.fx, {

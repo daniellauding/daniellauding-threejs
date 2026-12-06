@@ -1,5 +1,5 @@
 import * as THREE from 'three'
-import { scene, ground, sky, dirLight } from './scene'
+import { scene, ground, sky, dirLight, ambientLight, hemiLight } from './scene'
 
 export type EnvironmentType = 'default' | 'beach' | 'forest' | 'city'
 
@@ -263,7 +263,12 @@ export function resetGroundToVertexColors(ground: THREE.Mesh, baseColor: number)
 export { ENVIRONMENTS, type EnvironmentConfig }
 
 // --- Environment switching ---
-export const envState = { currentEnv: 'default' as EnvironmentType, waterMesh: null as THREE.Mesh | null }
+export const envState = {
+  currentEnv: 'default' as EnvironmentType,
+  waterMesh: null as THREE.Mesh | null,
+  /** Which map is loaded (src/maps): 'playground' is this file's world with its environments */
+  currentMap: 'playground',
+}
 let envObjects: THREE.Object3D[] = []
 
 export function switchEnvironment(envType: EnvironmentType) {
@@ -302,6 +307,20 @@ export function switchEnvironment(envType: EnvironmentType) {
     resetGroundToVertexColors(ground, config.groundColor)
   }
 
+  applySky(config)
+
+  // Add environment-specific objects
+  if (envType === 'beach') {
+    envState.waterMesh = createWater(200)
+    scene.add(envState.waterMesh)
+    envObjects.push(...scatter(() => createPalmTree(4 + Math.random() * 3), 15, 80, scene, 8))
+  } else if (envType === 'forest') {
+    envObjects.push(...scatter(() => createTree(2 + Math.random() * 3), 40, 80, scene, 6))
+  }
+}
+
+/** The sky part of a preset: fog, sky dome colours, the sun (shared by environments and maps) */
+export function applySky(config: Pick<EnvironmentConfig, 'fogColor' | 'fogDensity' | 'skyTopColor' | 'skyBottomColor' | 'sunColor' | 'sunIntensity' | 'sunPosition'>) {
   // Update fog
   scene.fog = new THREE.FogExp2(config.fogColor, config.fogDensity)
 
@@ -322,13 +341,48 @@ export function switchEnvironment(envType: EnvironmentType) {
   dirLight.color.set(config.sunColor)
   dirLight.intensity = config.sunIntensity
   dirLight.position.copy(config.sunPosition)
+}
 
-  // Add environment-specific objects
-  if (envType === 'beach') {
-    envState.waterMesh = createWater(200)
-    scene.add(envState.waterMesh)
-    envObjects.push(...scatter(() => createPalmTree(4 + Math.random() * 3), 15, 80, scene, 8))
-  } else if (envType === 'forest') {
-    envObjects.push(...scatter(() => createTree(2 + Math.random() * 3), 40, 80, scene, 6))
+/** Everything a map changes in the look of the world, to put back exactly on the way out */
+export interface AtmosphereSnapshot {
+  fog: THREE.Scene['fog']
+  background: THREE.Scene['background']
+  sky: Float32Array
+  sun: { color: THREE.Color; intensity: number; position: THREE.Vector3; target: THREE.Vector3; cam: [number, number, number, number]; normalBias: number }
+  ambient: { color: THREE.Color; intensity: number }
+  hemi: { sky: THREE.Color; ground: THREE.Color; intensity: number }
+}
+
+export function captureAtmosphere(): AtmosphereSnapshot {
+  const c = dirLight.shadow.camera
+  return {
+    fog: scene.fog,
+    background: scene.background,
+    sky: (sky.geometry.attributes.color.array as Float32Array).slice(),
+    sun: { color: dirLight.color.clone(), intensity: dirLight.intensity, position: dirLight.position.clone(), target: dirLight.target.position.clone(), cam: [c.left, c.right, c.top, c.bottom], normalBias: dirLight.shadow.normalBias },
+    ambient: { color: ambientLight.color.clone(), intensity: ambientLight.intensity },
+    hemi: { sky: hemiLight.color.clone(), ground: hemiLight.groundColor.clone(), intensity: hemiLight.intensity },
   }
+}
+
+export function restoreAtmosphere(a: AtmosphereSnapshot) {
+  scene.fog = a.fog
+  scene.background = a.background
+  const col = sky.geometry.attributes.color
+  ;(col.array as Float32Array).set(a.sky)
+  col.needsUpdate = true
+  dirLight.color.copy(a.sun.color)
+  dirLight.intensity = a.sun.intensity
+  dirLight.position.copy(a.sun.position)
+  dirLight.target.position.copy(a.sun.target)
+  dirLight.target.updateMatrixWorld()
+  const c = dirLight.shadow.camera
+  ;[c.left, c.right, c.top, c.bottom] = a.sun.cam
+  c.updateProjectionMatrix()
+  dirLight.shadow.normalBias = a.sun.normalBias
+  ambientLight.color.copy(a.ambient.color)
+  ambientLight.intensity = a.ambient.intensity
+  hemiLight.color.copy(a.hemi.sky)
+  hemiLight.groundColor.copy(a.hemi.ground)
+  hemiLight.intensity = a.hemi.intensity
 }

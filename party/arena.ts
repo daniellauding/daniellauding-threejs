@@ -82,6 +82,8 @@ export class Arena {
   private lastScore = 0
   private lastTopSave = 0
   private spawnTurn = Math.floor(Math.random() * SPAWNS.length)
+  /** The room's map (src/maps on the client). Only carried for now: spawns and rules are the playground's */
+  map = 'playground'
 
   constructor(io: ArenaIO) {
     this.io = io
@@ -148,7 +150,7 @@ export class Arena {
         }
         this.io.send(id, {
           t: 'welcome', v: PROTOCOL_VERSION, id, self: { ...p.info }, spawn, yaw,
-          players: this.list().filter((x) => x.id !== id), top: this.top, f: PROTOCOL_FEATURES,
+          players: this.list().filter((x) => x.id !== id), top: this.top, f: PROTOCOL_FEATURES, map: this.map,
         })
         this.io.broadcast({ t: 'join', player: p.info }, [id])
         this.io.broadcast({ t: 'sys', text: `${p.info.name} ${p.info.spectator ? 'is watching' : 'entered the arena'}` })

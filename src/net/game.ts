@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { mapHooks } from '../maps/hooks'
 import { scene } from '../scene'
 import { cam } from '../input/keyboard'
 import { addChatMessage, isChatActive, setChatSender } from '../ui/chat'
@@ -165,6 +166,7 @@ class Session {
         this.selfId = m.id
         this.top = m.top
         this.features = m.f ?? 0
+        mapHooks.onServerMap?.(typeof m.map === 'string' ? m.map : 'playground')
         this.d.weapon.arsenal?.health.fromServer(m.self.hp)
         this.remotes.clear()
         this.players.clear()

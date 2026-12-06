@@ -313,16 +313,14 @@ await shots('28-mouse-throw')
 await ev(`for (let i = 0; i < 600 && me.state === 'thrown'; i++) d.step(1/30); d.step(1)`)
 check('mouse throw lands on his feet', (await metrics()).state === 'idle', (await metrics()).state)
 
-// scrollOnWalk inside a scrolling page: walking on once he is right up at the camera
+// scrollOnWalk: walking towards the camera never scrolls the page
 await page.goto(url.replace('test=1', 'test=1&scroll=1'))
 await page.waitForFunction(() => document.body.dataset.ready === '1', null, { timeout: 60000 })
 const sc = await ev(`
   d.pause(); d.place(-0.5, 5.0, 0); const y0 = window.scrollY
-  d.press('KeyS'); for (let i = 0; i < 90; i++) d.step(1/60); d.release('KeyS')
-  const y1 = window.scrollY; for (let i = 0; i < 60; i++) d.step(1/60)
-  return [y0, y1, window.scrollY]`)
-check('scrollOnWalk: walking down at the front edge scrolls the page', sc[1] > sc[0] + 20, sc)
-check('scrollOnWalk: eases out after letting go', sc[2] - sc[1] < (sc[1] - sc[0]), sc)
+  d.press('KeyS'); for (let i = 0; i < 180; i++) d.step(1/60); d.release('KeyS')
+  return [y0, window.scrollY]`)
+check('scrollOnWalk: walking into the camera does not scroll the page', sc[1] === sc[0], sc)
 
 // overview
 await fresh()

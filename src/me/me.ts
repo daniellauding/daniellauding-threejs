@@ -61,6 +61,8 @@ export class Me {
   onArrive: (() => void) | null = null
   /** Hop at the start of the next frame (safe from inside a state update) */
   pendingHop = false
+  /** Return true to take a key away from the states (the mount's page navigation) */
+  keyFilter: (code: string) => boolean = () => false
   /** Pulling a page section: unit vector from him towards the camera, on the floor */
   readonly pullDir = new THREE.Vector3(0, 0, 1)
   /** Analog input from a drag or on-screen buttons: x right, y towards the viewer (screen), run */
@@ -294,6 +296,7 @@ export class Me {
 
   private onKey(code: string) {
     this.lastInput = this.clock
+    if (this.keyFilter(code)) return
     if (code === 'KeyQ') return this.rig.turn(Math.PI / 4)
     if (code === 'KeyR') return this.rig.reset()
     if (code === 'Equal') return this.rig.zoom(-1)

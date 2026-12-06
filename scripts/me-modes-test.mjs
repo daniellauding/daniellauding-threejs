@@ -357,16 +357,20 @@ async function open(query, viewport, touch = false) {
   check('close-up: he comes right up to the camera (1.6 m)', dist < 1.75 && dist > 1.5, +dist.toFixed(2))
   check('close-up: the head is in the picture', m.headScreen[1] > rect[1] + 10 && m.headScreen[1] < rect[1] + rect[3] * 0.6, { head: m.headScreen, rect })
   await page.screenshot({ path: path.join(OUT, 'hero-7-closeup.png') })
-  check('close-up: the page has not scrolled yet', (await page.evaluate(() => scrollY)) === 0, await page.evaluate(() => scrollY))
-  // pushing on at the front: he grabs the edge and pulls the next section up
+  // walking on into the camera never scrolls the page (nor makes him hop)
+  await ev(`d.press('ArrowDown'); d.step(3)`)
+  await sleep(600)
+  await ev(`d.step(1); d.release('ArrowDown'); d.step(0.5)`)
+  check('walking on at the front: no scroll, no hop', (await page.evaluate(() => scrollY)) === 0 && (await metrics()).state === 'idle', { scrollY: await page.evaluate(() => scrollY), state: (await metrics()).state })
+  // Space at the front: he grabs the edge and pulls the next section up
   const workTop = await page.evaluate(() => document.getElementById('work').getBoundingClientRect().top + scrollY)
-  await ev(`d.press('ArrowDown'); d.step(0.6)`)
-  check('pushing on at the front: he pulls (grabs the edge)', (await metrics()).state === 'pulling', (await metrics()).state)
+  await page.keyboard.press('Space')
+  await ev('d.step(0.1)')
+  check('Space at the front: he pulls (grabs the edge), no hop', (await metrics()).state === 'pulling', (await metrics()).state)
   await sleep(450)
   await ev('d.step(0.3)')
   await page.screenshot({ path: path.join(OUT, 'hero-8-pull.png') })
   await sleep(1000)
-  await ev(`d.release('ArrowDown')`)
   check('…and the page is at the next section', Math.abs((await page.evaluate(() => scrollY)) - workTop) < 3, { scrollY: await page.evaluate(() => scrollY), workTop })
   await ev('h.prevSection()')
   await sleep(1100)
@@ -404,23 +408,29 @@ for (const [w, h] of [[1440, 900], [1920, 1080], [1280, 1400]]) {
     check(`zoomScreen ${w}×${h} after ${t}s: the whole monitor is in the picture`, inPic, v)
     await page.screenshot({ path: path.join(OUT, `zoom-${w}x${h}-${t}s.png`) })
   }
+  check(`zoomScreen ${w}×${h}: onZoom(true) – the page hides its text`, await page.evaluate(() => document.body.classList.contains('zoomed')))
   await ev('h.zoomScreen(false); d.step(2)')
+  check(`zoomScreen ${w}×${h}: onZoom(false)`, !(await page.evaluate(() => document.body.classList.contains('zoomed'))))
   check(`zoomScreen ${w}×${h}: back to the framed view`, await ev('return me.rig.focusAmount < 0.01 && me.rig.camera.view && me.rig.camera.view.enabled'))
   await ctx.close()
 }
 
-// ---------------------------------------------------------------- scrollOnWalk without sections: a real scroll
+// ---------------------------------------------------------------- scrollOnWalk without sections: Space at the front = one screen down
 {
-  const { page, ctx, ev } = await open('scroll=1', { width: 1280, height: 800 })
-  await ev(`d.press('ArrowDown'); d.step(5)`)
-  const y0 = await page.evaluate(() => scrollY)
-  await ev('d.step(1)')
-  const y1 = await page.evaluate(() => scrollY)
-  check('walking on at the front scrolls the page ~1200 px/s', y1 - y0 > 700, { y0, y1 })
-  await ev(`d.release('ArrowDown'); d.step(1)`)
-  const y2 = await page.evaluate(() => scrollY)
-  await ev('d.step(0.5)')
-  check('…and eases to a stop', (await page.evaluate(() => scrollY)) - y2 < 5, { y2, y3: await page.evaluate(() => scrollY) })
+  const { page, ctx, ev, metrics } = await open('scroll=1', { width: 1280, height: 800 })
+  await ev(`d.press('ArrowDown'); d.step(5); d.release('ArrowDown'); d.step(0.5)`)
+  check('no sections: walking to the front does not scroll', (await page.evaluate(() => scrollY)) === 0)
+  await page.keyboard.press('Space')
+  await sleep(1200)
+  const y = await page.evaluate(() => scrollY)
+  check('no sections: Space at the front → one screen down', y > 500, y)
+  // away from the front Space is a hop as always
+  await page.evaluate(() => scrollTo(0, 0))
+  await sleep(300) // the scene is back on screen (keys listen only while it is)
+  await ev(`me.reset(-0.9, 0.3, 0.25); d.step(0.5)`)
+  await page.keyboard.press('Space')
+  await ev('d.step(0.1)')
+  check('Space elsewhere: a hop', (await metrics()).state === 'jump', (await metrics()).state)
   await ctx.close()
 }
 

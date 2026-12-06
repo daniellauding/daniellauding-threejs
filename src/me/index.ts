@@ -60,7 +60,11 @@ export interface MountOptions {
   /** Show the shortcut line at the bottom (default true; never in the strip) */
   hints?: boolean
   lang?: Lang
-  /** Walking/riding down against the front edge scrolls the host page (default false) */
+  /**
+   * Hero: Space right up at the camera (the front edge) goes to the next page
+   * section (opts.sections) or one screen down (default false). Walking never
+   * scrolls the page.
+   */
   scrollOnWalk?: boolean
   /** Wheel zooms always, or only with Ctrl/Alt/⌘ held so the page can still scroll (default 'modifier') */
   wheelZoom?: 'always' | 'modifier'
@@ -87,6 +91,8 @@ export interface MountOptions {
   viewImage?: ArrayBuffer | string
   /** From behind the wall: a facade with the window into the room, sand and sea (default true) */
   outside?: boolean
+  /** Monitor close-up on/off (Z, click on the screen): e.g. fade the hero text out while it is on */
+  onZoom?: (on: boolean) => void
   /** Hero framing in the container, 0..1 across its width: where the desk corner sits and where he starts */
   frame?: { deskX?: number; startX?: number }
   /** Page sections he can pull up into view (next/prev section, N, drag up from the bottom of the hero) */
@@ -414,8 +420,9 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   const mc = new THREE.Vector3()
   const mn = new THREE.Vector3()
   const zoomScreen = (on?: boolean) => {
-    const next = on ?? !rig.focused
-    if (!next || mode === 'strip') return rig.focus(null)
+    const next = (on ?? !rig.focused) && mode !== 'strip'
+    if (next !== rig.focused) opts.onZoom?.(next)
+    if (!next) return rig.focus(null)
     desk.monitor(mc, mn)
     // close enough that the monitor fills the view, with a little air
     const v = THREE.MathUtils.degToRad(rig.camera.fov) / 2
@@ -675,10 +682,8 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   // ---- close-up: he may walk up to the camera; it lowers and looks at his face
   /** Closest he may come to the camera (m, on the floor): his head and shoulders fill the picture */
   const NEAR = 1.6
-  /** He stood at the close-up limit and pushed on towards the camera this frame */
-  let atFront = false
   const closeUp = () => {
-    atFront = false
+    nearFront = false
     // the monitor close-up owns the camera; its position says nothing about him
     if (mode !== 'hero' || rig.focused || rig.focusAmount > 0.01) return
     const c = rig.camera.position
@@ -695,8 +700,8 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
       me.pos.x = nx
       me.pos.z = nz
       me.avatar.root.updateMatrixWorld(true)
-      atFront = me.axis().y > 0
     }
+    nearFront = d < NEAR + 0.25 && me.grounded
     // 5 m away: the usual view; at the limit: target at face height, camera at eye level
     const k = THREE.MathUtils.smoothstep(5 - d, 0, 5 - NEAR)
     rig.liftY = k * 0.7
@@ -704,28 +709,11 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     me.pullDir.set(-dx, 0, -dz).normalize()
   }
 
-  // ---- page scroll while walking down (opt-in): a real scroll, ~1200 px/s, eased.
-  // Starts only once he is right up at the camera, so free roaming and the
-  // close-up are untouched. scrollTo(instant) because a page with
-  // scroll-behavior: smooth turns every scrollBy into a restarted animation (a crawl).
-  let scrollV = 0
-  let scrollY = 0
-  const scrollStep = (dt: number) => {
-    if (!opts.scrollOnWalk || mode !== 'hero' || pageAnim) return
-    let want = 0
-    // with page sections, pushing on pulls the next section instead (sectionStep)
-    if (atFront && !sections.length && ['walk', 'run', 'sneak'].includes(me.state)) want = 1
-    // walking away again while the hero is partly scrolled out: back up
-    else if (me.axis().y < 0 && container.getBoundingClientRect().top < 0 && window.scrollY > 0 && ['walk', 'run', 'sneak'].includes(me.state)) want = -1
-    const target = want * (keys.shift ? 2000 : 1200) * (reduced ? 0.5 : 1)
-    const rate = want ? 4 : 7 // ease in, ease out a bit faster
-    if (Math.abs(scrollV) < 1) scrollY = window.scrollY
-    scrollV += (target - scrollV) * (1 - Math.exp(-dt * rate))
-    if (Math.abs(scrollV) > 1) {
-      scrollY = Math.max(0, scrollY + scrollV * dt)
-      window.scrollTo({ top: scrollY, behavior: 'instant' })
-    } else scrollV = 0
-  }
+  // ---- going down the page: only on purpose (Space at the front edge, N), never by walking.
+  // Pages scroll with scrollTo(instant) per frame: with scroll-behavior: smooth,
+  // every scrollBy restarted an animation and the page crawled.
+  /** He is right up at the camera (within a step of the close-up limit) */
+  let nearFront = false
 
   // ---- page sections: he pulls the next one up
   const sections = (opts.sections ?? []).filter((e): e is HTMLElement => e instanceof HTMLElement)
@@ -768,15 +756,20 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     if (pageAnim) return
     scrollPageTo(tops.length ? tops[tops.length - 1] : 0, 900)
   }
-  // at the front edge with sections: pushing on pulls the next section instead of a plain scroll
-  let pushFor = 0
-  const sectionStep = (dt: number) => {
-    if (!sections.length || mode !== 'hero') return
-    pushFor = atFront ? pushFor + dt : 0
-    if (pushFor > 0.45) {
-      pushFor = -2
-      nextSection()
-    }
+  /** Down the page: next section, or one screen without sections */
+  const pageDown = () => {
+    if (sections.length) return nextSection()
+    if (pageAnim) return
+    if (mode === 'hero' && me.grounded && onScreen && !reduced) me.go('pulling')
+    scrollPageTo(window.scrollY + innerHeight * 0.85, 900, () => {
+      if (me.state === 'pulling') me.go('idle')
+    })
+  }
+  // Space at the front edge: he grabs the bottom of the picture and pulls the page up (no hop)
+  me.keyFilter = (code) => {
+    if (code !== 'Space' || !opts.scrollOnWalk || mode !== 'hero' || !nearFront || rig.focused) return false
+    pageDown()
+    return true
   }
   // mouse: press near the bottom of the hero and drag up = pull the next section
   let dragUp: { y: number; id: number } | null = null
@@ -910,7 +903,6 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     me.update(dt)
     keepInFrame()
     closeUp()
-    sectionStep(dt)
     lightsStep(dt)
     activityStep(dt)
     textStep(dt)
@@ -944,7 +936,6 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
       const [x, y] = screenOfCam(camera(), canvas.getBoundingClientRect(), p.x, p.y + 1.9, p.z)
       bubble.update(me.clock, x - r.left, y - r.top)
     }
-    scrollStep(dt)
   }
   const render = () => renderer.render(scene, camera())
   const loop = () => {

@@ -35,6 +35,7 @@ mountMe(document.getElementById('me')!, {
   frame: q.get('page') === 'full' ? { deskX: 0.8, startX: 0.64 } : undefined,
   sections: q.get('page') === 'full' ? [...document.querySelectorAll('.sect')] : undefined,
   onLights: (on) => document.body.classList.toggle('dark', !on),
+  onZoom: (on) => document.body.classList.toggle('zoomed', on),
   onComputer: () => {
     document.body.dataset.computer = String(Number(document.body.dataset.computer ?? 0) + 1)
   },

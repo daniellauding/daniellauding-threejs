@@ -18,6 +18,12 @@ const chatLog = document.getElementById('chat-log')!
 
 let chatActive = false
 
+/** Set by multiplayer: plain chat lines go to everyone instead of a local bubble (true = sent) */
+let chatSender: ((text: string) => boolean) | null = null
+export function setChatSender(send: ((text: string) => boolean) | null) {
+  chatSender = send
+}
+
 export function isChatActive(): boolean {
   return chatActive
 }
@@ -142,7 +148,7 @@ export function initChat(d: ChatDeps) {
         if (text) {
           if (!handleChatCommand(text)) {
             // No slash command = treat as /say
-            showSpeechBubble(text, false)
+            if (!chatSender?.(text)) showSpeechBubble(text, false)
           }
         }
         chatInput.value = ''

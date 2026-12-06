@@ -20,6 +20,7 @@ import { initLoop, startLoop } from './loop'
 import { switchEnvironment, envState } from './environment'
 import { registerProp, propFor } from './props'
 import { Weapon } from './weapon'
+import { multiplayerHost } from './net/enabled'
 
 // --- Player state ---
 const player = {
@@ -208,7 +209,7 @@ loadingEl.textContent = 'Loading model...'
 document.body.appendChild(loadingEl)
 
 // Load rigged model with Meshy animations
-character.load(scene, {
+const gameLoaded = character.load(scene, {
   idle: '/models/animations/idle.glb',
   walk: '/models/animations/walk.glb',
   run: '/models/animations/run.glb',
@@ -256,6 +257,14 @@ character.load(scene, {
   loadingEl.textContent = 'Failed to load model'
   console.error(err)
 })
+
+// --- Multiplayer: opt-in (VITE_PARTY_HOST or ?mp=1, see NET.md); loaded only when on ---
+const partyHost = multiplayerHost()
+if (partyHost) {
+  void import('./net/game').then((mp) => mp.initMultiplayer({
+    host: partyHost, loaded: gameLoaded, player, character, interactions, interactionState, weapon, handleInteraction,
+  }))
+}
 
 // --- Test hook (?test=1): read-only access for the screenshot/QA scripts ---
 if (new URLSearchParams(location.search).has('test')) {

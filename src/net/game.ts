@@ -5,6 +5,7 @@ import { addChatMessage, isChatActive, setChatSender } from '../ui/chat'
 import { Lobby } from '../ui/lobby'
 import { MpHud } from '../ui/mpHud'
 import { NetClient } from './client'
+import { isLocalHost } from './transport'
 import { characterDef, tintedMaterial } from './characters'
 import { AvatarFactory, RemotePlayers } from './remote'
 import { getSnapshot, placePlayer, type LocalRefs } from './snapshot'
@@ -46,7 +47,7 @@ async function probe(host: string): Promise<number | null> {
   const ctrl = new AbortController()
   const t = setTimeout(() => ctrl.abort(), 4000)
   try {
-    const proto = /^(localhost|127\.0\.0\.1)/.test(host) ? 'http' : 'https'
+    const proto = isLocalHost(host) ? 'http' : 'https'
     const res = await fetch(`${proto}://${host}/parties/main/${ROOM}`, { signal: ctrl.signal })
     if (!res.ok) return null
     const body = (await res.json()) as { online?: number }

@@ -17,10 +17,14 @@ export interface TransportEvents {
   close(willRetry: boolean): void
 }
 
+/** A dev server on this machine or the local/Tailscale network: plain ws/http */
+export function isLocalHost(host: string) {
+  return /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|192\.168\.|10\.|100\.)/.test(host)
+}
+
 /** PartyKit room URL: ws(s)://<host>/parties/main/<room>?_pk=<id> */
 export function partyUrl(host: string, room: string, id: string) {
-  const local = /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|192\.168\.|10\.|100\.)/.test(host)
-  const proto = local ? 'ws' : 'wss'
+  const proto = isLocalHost(host) ? 'ws' : 'wss'
   return `${proto}://${host}/parties/main/${encodeURIComponent(room)}?_pk=${encodeURIComponent(id)}`
 }
 

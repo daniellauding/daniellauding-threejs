@@ -84,8 +84,12 @@ Snapshot: `p` feet position, `v` velocity, `y` body yaw, `pt` aim pitch, `a` ani
 ```sh
 npx partykit dev --port 1999          # the arena server (state in .partykit/)
 npm run build && npx vite preview --port 4797
-open "http://localhost:4797/?mp=1"     # ?mp=1 without VITE_PARTY_HOST → localhost:1999
+open "http://localhost:4797/?mp=1"     # ?mp=1 without VITE_PARTY_HOST → <this host>:1999
 ```
+
+From a phone on the same network or Tailscale, open `http://<mac-ip>:4797/?mp=1`: the
+client then looks for the server on `<mac-ip>:1999`. `?party=<host:port>` picks another
+server (local network addresses and `*.partykit.dev` only).
 
 Tests: `node scripts/arena-test.mjs` (rules, no browser), `node scripts/mp-qa.mjs`
 (two players + a spectator in headless Chromium), `node scripts/mp-regress.mjs`

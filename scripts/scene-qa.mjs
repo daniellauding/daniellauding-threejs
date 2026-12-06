@@ -79,6 +79,8 @@ check('walking into the cube: stops outside it', Math.hypot(pc[0] - 8, pc[1] + 5
 await shot('collide-cube', 'Går in i kuben: stannar utanför')
 await ev(`const b = ${item('Ball')}.model; b.position.set(-7, 0.25, -2); G.props[0].vel.set(0, 0, 0); await wait(200)`)
 await place(-7, 0.5, Math.PI, 4.5, 0.3)
+// still the ball where it was put (it may have been rolling from the throw)
+await ev(`const b = ${item('Ball')}.model; b.position.set(-7, 0.25, -2); G.props[0].vel.set(0, 0, 0); await wait(100)`)
 await ev(`G.keys['ArrowUp'] = true; await wait(900); G.keys['ArrowUp'] = false`)
 await shot('kick-ball', 'Går in i klotet: det rullar iväg')
 await ev('await wait(1200)')

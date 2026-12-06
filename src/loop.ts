@@ -67,7 +67,20 @@ const camOffset = new THREE.Vector3()
 const lookDir = new THREE.Vector3()
 const lookTarget = new THREE.Vector3()
 
-let headBone: THREE.Object3D | null | undefined
+let bodyHidden = false
+function setBodyHidden(model: THREE.Object3D, hide: boolean) {
+  if (hide === bodyHidden) return
+  bodyHidden = hide
+  model.traverse((o) => {
+    const mesh = o as THREE.SkinnedMesh
+    if (!mesh.isSkinnedMesh) return
+    for (const m of Array.isArray(mesh.material) ? mesh.material : [mesh.material]) {
+      // no colour, no depth: invisible to the camera; the shadow map still renders it
+      m.colorWrite = !hide
+      m.depthWrite = !hide
+    }
+  })
+}
 
 // Skateboard ride state (smoothed lean/pitch)
 let boardLean = 0
@@ -251,9 +264,10 @@ function update(delta: number) {
   // Show/hide model - in FPS show body (camera clips through head naturally)
   if (character.model) {
     character.model.visible = isFpsMode() || cam.thirdPerson
-    // FPS: no head (the camera sits inside it; looking up showed the inside of the cap)
-    headBone ??= character.model.getObjectByName('Head') ?? null
-    if (headBone) headBone.scale.setScalar(isFpsMode() ? 0.001 : 1)
+    // FPS as in games: his own body is not drawn (from inside it you only see the
+    // hood and the neck), but it still casts its shadow on the floor; whatever he
+    // holds (the rifle) has its own material and stays in view
+    setBodyHidden(character.model, isFpsMode())
   }
 
   // Camera orbits around player (WoW-style: independent of character facing)

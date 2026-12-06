@@ -340,7 +340,7 @@ export class Weapon {
     this.shotHook?.collect(list)
     for (const o of sceneObjects) list.push(o)
     for (const it of this.deps.interactions.items) if (!it.isActive && it.model) list.push(it.model)
-    list.push(ground)
+    if (ground.visible) list.push(ground) // hidden under a loaded map: its own floor counts (and has holes)
     for (const o of mapHooks.hitMeshes) list.push(o)
     return list
   }

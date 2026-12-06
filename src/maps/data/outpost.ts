@@ -19,7 +19,8 @@ const bushes: XZ[] = [[-17, -9], [-13, 13], [-4, 17], [11, 17], [18, -8], [9, -1
 
 const map: MapDef = {
   format: 'gubbe-map',
-  version: 1,
+  version: 2,
+  mode: 'ffa',
   id: 'outpost',
   name: 'Outpost',
   description: 'Outdoor sample: road, compound with shack and watchtower, vehicles, a cistern to swim in, trees and rocks.',

@@ -36,7 +36,7 @@ export function initMaps(d: MapDeps & { multiplayer: boolean }) {
   multiplayer = d.multiplayer
   mapHooks.onServerMap = (id) => {
     serverMap = MAPS.some((m) => m.id === id) ? id : 'playground'
-    if (serverMap !== current) void switchMap(serverMap, true)
+    return serverMap !== current ? switchMap(serverMap, true) : Promise.resolve(true)
   }
 }
 
@@ -65,11 +65,13 @@ export async function switchMap(id: string, fromServer = false): Promise<boolean
     return false
   }
   if (multiplayer && !fromServer && entry.id !== serverMap) {
+    if (mapHooks.requestMap?.(entry.id)) return false
     deps.say('* In multiplayer the server picks the map')
     return false
   }
   if (entry.id === current) return true
   while (busy) await busy
+  if (entry.id === current) return true // it was being loaded already
   const run = async () => {
     try {
       if (entry.id === 'playground') {

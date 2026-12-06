@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { collidables } from '../scene'
+import { mapHooks } from '../maps/hooks'
 import type { Interactable } from '../interactable'
 import { buildRocket, buildGrenade } from './models'
 import type { WeaponFx } from './fx'
@@ -124,7 +125,7 @@ export class Projectiles {
       _p.copy(p.pos).addScaledVector(_dir, -0.22)
       this.fx.puff(_p, _v.set((Math.random() - 0.5) * 0.4, 0.2, (Math.random() - 0.5) * 0.4), 0.22, 0.7)
     }
-    if (p.t >= ROCKET_LIFE || p.pos.y < -1) this.boom(p, p.pos)
+    if (p.t >= ROCKET_LIFE || p.pos.y < (mapHooks.floorAt?.(p.pos.x, p.pos.y, p.pos.z) ?? 0) - 1) this.boom(p, p.pos)
   }
 
   private stepGrenade(p: Proj, dt: number) {
@@ -133,9 +134,10 @@ export class Projectiles {
     p.pos.addScaledVector(v, dt)
     p.obj.rotation.x += dt * v.length() * 2
     p.obj.rotation.z += dt * 3
-    // floor
-    if (p.pos.y < R_GRENADE) {
-      p.pos.y = R_GRENADE
+    // floor (a map's underground has its own, lower)
+    const floor = mapHooks.floorAt?.(p.pos.x, p.pos.y, p.pos.z) ?? 0
+    if (p.pos.y < floor + R_GRENADE) {
+      p.pos.y = floor + R_GRENADE
       if (v.y < 0) v.y = v.y < -1.2 ? -v.y * 0.45 : 0
       v.x *= Math.exp(-dt * 6)
       v.z *= Math.exp(-dt * 6)

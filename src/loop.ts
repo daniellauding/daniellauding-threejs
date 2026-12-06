@@ -105,12 +105,14 @@ function update(delta: number) {
     player.isGrounded = false
   }
 
-  // Ground collision (riding = elevated on board, sitting = seat offset)
-  const groundLevel = state.isRiding
+  // Ground collision (riding = elevated on board, sitting = seat offset); a map with an
+  // underground (src/maps) has a lower floor in its rooms, everywhere else it is y = 0
+  const floor = mapHooks.floorAt?.(player.position.x, player.position.y, player.position.z) ?? 0
+  const groundLevel = floor + (state.isRiding
     ? (state.ridingItem?.config.rideHeight ?? 0)
     : state.isSitting
       ? (interactions.activeItem?.config.sitOffsetY ?? 0)
-      : 0
+      : 0)
   if (player.position.y <= groundLevel) {
     player.position.y = groundLevel
     player.velocity.y = 0

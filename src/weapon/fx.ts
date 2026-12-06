@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { mapHooks } from '../maps/hooks'
 
 /**
  * Effects for the other weapons: machinegun tracers and a warm muzzle flash,
@@ -172,10 +173,11 @@ export class WeaponFx {
       _d.set(Math.random() - 0.5, Math.random() * 0.8 + 0.2, Math.random() - 0.5).normalize()
       this.puff(_d.clone().multiplyScalar(radius * 0.25).add(at), _d.multiplyScalar(1.5 + Math.random() * 2), radius * 0.45, 1.3)
     }
-    if (at.y < 0.6) {
+    const floor = mapHooks.floorAt?.(at.x, at.y, at.z) ?? 0
+    if (at.y - floor < 0.6) {
       const s = this.scorches[this.nextScorch]
       this.nextScorch = (this.nextScorch + 1) % this.scorches.length
-      s.mesh.position.set(at.x, 0.015, at.z)
+      s.mesh.position.set(at.x, floor + 0.015, at.z)
       s.mesh.rotation.z = Math.random() * Math.PI * 2
       s.mesh.scale.setScalar(radius * 0.4)
       ;(s.mesh.material as THREE.MeshBasicMaterial).opacity = 1
@@ -189,11 +191,12 @@ export class WeaponFx {
     this.arc.visible = show
     if (!show || !from || !vel) return
     const dt = 0.05
-    let x = from.x, y = from.y, z = from.z, vy = vel.y
+    const floor = mapHooks.floorAt?.(from.x, from.y, from.z) ?? 0
+    let x = from.x, y = from.y - floor, z = from.z, vy = vel.y
     let n = 0
     for (; n < ARC_POINTS; n++) {
       this.arcPos[n * 3] = x
-      this.arcPos[n * 3 + 1] = y
+      this.arcPos[n * 3 + 1] = y + floor
       this.arcPos[n * 3 + 2] = z
       if (y <= 0.05 && n > 0) { n++; break }
       x += vel.x * dt

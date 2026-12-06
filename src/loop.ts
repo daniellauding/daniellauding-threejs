@@ -13,6 +13,7 @@ import { joystick } from './input/touch'
 import { pollGamepad } from './input/gamepad'
 import { animateWater, type EnvironmentType } from './environment'
 import { updateProps } from './props'
+import type { Weapon } from './weapon'
 
 export interface PlayerState {
   position: THREE.Vector3
@@ -38,6 +39,7 @@ interface LoopDeps {
   interactions: InteractionManager
   state: { isSitting: boolean; isRiding: boolean; ridingItem: Interactable | null }
   env: { currentEnv: EnvironmentType; waterMesh: THREE.Mesh | null }
+  weapon: Weapon
 }
 
 let deps: LoopDeps
@@ -45,7 +47,7 @@ let deps: LoopDeps
 // Weapon crosshair overlay (only written to DOM on change)
 const weaponCrosshair = document.createElement('div')
 weaponCrosshair.id = 'weapon-crosshair'
-weaponCrosshair.textContent = '+'
+weaponCrosshair.setAttribute('aria-hidden', 'true')
 let lastCrosshairClass = ''
 
 export function initLoop(d: LoopDeps) {
@@ -68,6 +70,8 @@ const lookDir = new THREE.Vector3()
 const lookTarget = new THREE.Vector3()
 
 let bodyHidden = false
+/** 0 → 1: third-person camera eases over the right shoulder while the rifle is held */
+let overShoulder = 0
 function setBodyHidden(model: THREE.Object3D, hide: boolean) {
   if (hide === bodyHidden) return
   bodyHidden = hide
@@ -88,7 +92,7 @@ let boardPitch = 0
 let prevBoardYaw = 0
 
 function update(delta: number) {
-  const { player, character, interactions, state, env } = deps
+  const { player, character, interactions, state, env, weapon } = deps
 
   // Gamepad polling
   pollGamepad()
@@ -250,6 +254,8 @@ function update(delta: number) {
   if (moveDir.lengthSq() > 0.01 && !isTurning) {
     player.facingYaw = Math.atan2(moveDir.x, moveDir.z)
   }
+  // Rifle raised in third person: he turns to the crosshair (strafing while aiming)
+  if (weapon.facesCamera()) player.facingYaw = cam.yaw + Math.PI
   // Always apply rotation (arrow keys change facingYaw directly)
   character.setRotation(player.facingYaw, delta)
 
@@ -265,8 +271,8 @@ function update(delta: number) {
   if (character.model) {
     character.model.visible = isFpsMode() || cam.thirdPerson
     // FPS as in games: his own body is not drawn (from inside it you only see the
-    // hood and the neck), but it still casts its shadow on the floor; whatever he
-    // holds (the rifle) has its own material and stays in view
+    // hood and the neck), but it still casts its shadow on the floor; the held
+    // rifle is swapped for a viewmodel on the camera (src/weapon)
     setBodyHidden(character.model, isFpsMode())
   }
 
@@ -282,14 +288,20 @@ function update(delta: number) {
   if (cam.thirdPerson) {
     const sign = cam.frontView ? -1 : 1
     const effectiveYaw = cam.yaw + getAltYawOffset()
+    // Rifle held: over the right shoulder and lower, so the screen centre (where
+    // the shot goes) is beside his head and roughly level, not on top of it
+    const wantShoulder = weapon.holding && !cam.frontView ? 1 : 0
+    overShoulder += (wantShoulder - overShoulder) * Math.min(1, delta * 6)
     camOffset.set(
       sign * Math.sin(effectiveYaw) * Math.cos(cam.pitch) * cam.currentDistance,
-      Math.sin(cam.pitch) * cam.currentDistance + player.height * 0.5,
+      Math.sin(cam.pitch) * cam.currentDistance + player.height * (0.5 - 0.4 * overShoulder),
       sign * Math.cos(effectiveYaw) * Math.cos(cam.pitch) * cam.currentDistance
     )
-    camera.position.copy(eyePos).add(camOffset)
+    lookTarget.copy(eyePos).addScaledVector(camRight, 0.55 * overShoulder)
+    lookTarget.y += 0.15 * overShoulder
+    camera.position.copy(lookTarget).add(camOffset)
     camera.position.y = Math.max(0.3, camera.position.y)
-    camera.lookAt(eyePos)
+    camera.lookAt(lookTarget)
   } else {
     // First person / FPS: camera at eye level
     const fpsYaw = cam.yaw + getAltYawOffset() // Alt = look around freely in FPS
@@ -340,7 +352,8 @@ function update(delta: number) {
     }
   }
 
-  // Rifle follows RightHand bone automatically (no per-frame update needed)
+  // Rifle: pose + arm IK (third person) or viewmodel (FPS), shots, targets
+  weapon.update(delta)
 
   // Weapon crosshair (only write to DOM on change)
   const holdingWeapon = interactions.activeItem?.config.type === 'hold' && !interactions.activeItem.config.carry

@@ -436,26 +436,104 @@ body {
 }
 
 /* --- Interact prompt --- */
-/* --- Weapon crosshair --- */
+/* --- Weapon crosshair (drawn, so it sits exactly on the screen centre the shot
+   is cast from; four ticks round a dot, white X as a hit marker) --- */
 #weapon-crosshair {
   position: fixed;
   top: 50%;
   left: 50%;
-  transform: translate(-50%, -50%);
+  width: 22px;
+  height: 22px;
+  margin: -11px 0 0 -11px;
   z-index: 20;
   pointer-events: none;
-  color: rgba(255, 60, 60, 0.7);
-  font-size: 24px;
-  font-family: monospace;
-  text-shadow: 0 0 4px rgba(0,0,0,0.8);
+  color: rgba(255, 60, 60, 0.85);
   display: none;
+  background: radial-gradient(circle, currentColor 0 1.5px, transparent 2px);
+  filter: drop-shadow(0 0 1.5px rgba(0, 0, 0, 0.9));
+  transition: transform 0.08s, color 0.08s;
+}
+#weapon-crosshair::before,
+#weapon-crosshair::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  margin: auto;
+}
+#weapon-crosshair::before {
+  width: 100%;
+  height: 2px;
+  background: linear-gradient(90deg, currentColor 0 7px, transparent 7px 15px, currentColor 15px);
+}
+#weapon-crosshair::after {
+  width: 2px;
+  height: 100%;
+  background: linear-gradient(180deg, currentColor 0 7px, transparent 7px 15px, currentColor 15px);
 }
 #weapon-crosshair.active {
   display: block;
 }
 #weapon-crosshair.aiming {
-  color: rgba(255, 255, 60, 0.9);
-  font-size: 16px;
+  color: rgba(255, 255, 60, 0.95);
+  transform: scale(0.75);
+}
+#weapon-crosshair.hit {
+  color: #fff;
+  transform: rotate(45deg) scale(1.15);
+}
+
+/* --- Ammo (rifle held) – same panel as the interact prompt --- */
+#weapon-ammo {
+  position: fixed;
+  right: 20px;
+  bottom: 20px;
+  z-index: 20;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  padding: 8px 16px 10px;
+  color: white;
+  background: rgba(0, 0, 0, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 8px;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  overflow: hidden;
+  transition: opacity 0.2s;
+}
+#weapon-ammo.hidden {
+  opacity: 0;
+}
+#weapon-ammo .ammo-label,
+#weapon-ammo .ammo-hint {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: rgba(255, 255, 255, 0.6);
+}
+#weapon-ammo .ammo-count {
+  min-width: 2ch;
+  text-align: right;
+  font-size: 26px;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  line-height: 1;
+}
+#weapon-ammo.low .ammo-count {
+  color: #ff6b6b;
+}
+#weapon-ammo .ammo-bar {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: #6bc4ff;
+  transform: scaleX(0);
+  transform-origin: left;
+}
+#btn-fire.hidden {
+  display: none;
 }
 
 #interact-prompt {
@@ -494,6 +572,14 @@ body {
   #emote-panel {
     bottom: 72px;
     right: 10px;
+  }
+
+  #weapon-ammo {
+    right: 12px;
+    bottom: 76px;
+  }
+  #weapon-ammo .ammo-hint {
+    display: none;
   }
 }
 

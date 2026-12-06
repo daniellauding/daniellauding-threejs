@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import type { Character } from '../character'
 import type { AnimationDef } from '../emotes'
 import type { InteractionManager } from '../interactable'
-import { canvas, scene, camera, sceneObjects } from '../scene'
+import { canvas, camera, sceneObjects } from '../scene'
 import { addChatMessage, isChatActive } from '../ui/chat'
 
 // --- Camera (WoW-style: mouse always controls camera, not character) ---
@@ -130,6 +130,10 @@ interface KeyboardDeps {
   interactionAnims: Record<string, AnimationDef>
   handleInteraction: () => void
   throwHeld: () => void
+  /** Fire the held rifle (returns false when it did not go off) */
+  shoot: () => boolean
+  /** Reload the held rifle */
+  reload: () => void
 }
 
 /** First-person pitch limit (Quake-style free look) */
@@ -158,7 +162,7 @@ function clampThirdPersonPitch() {
 }
 
 export function initKeyboard(deps: KeyboardDeps) {
-  const { player, character, interactions, interactionAnims, handleInteraction, throwHeld } = deps
+  const { player, character, interactions, interactionAnims, handleInteraction, throwHeld, shoot, reload } = deps
 
   document.addEventListener('keydown', (e) => {
     if (isChatActive()) return
@@ -169,6 +173,7 @@ export function initKeyboard(deps: KeyboardDeps) {
     if (e.code === 'KeyG') {
       handleInteraction()
     }
+    if (e.code === 'KeyR' && !e.repeat) reload()
     // Tab = cycle: Free → Classic → FPS → Free
     if (e.code === 'Tab') {
       e.preventDefault()
@@ -205,10 +210,14 @@ export function initKeyboard(deps: KeyboardDeps) {
 
   // Left- or right-drag = orbit camera. Plain left click = click objects.
   let leftDragDist = 0
+  const holdingWeapon = () => interactions.activeItem?.config.type === 'hold' && !interactions.activeItem.config.carry
   canvas.addEventListener('mousedown', (e) => {
     if (e.button === 0) {
       isLeftMouseDown = true
       leftDragDist = 0
+      // the rifle fires on press, as in Quake (a click in FPS without the mouse
+      // captured only captures it – see the click handler)
+      if (holdingWeapon() && !isChatActive() && !(fpsMode && document.pointerLockElement !== canvas)) shoot()
     }
     if (e.button === 2) isRightMouseDown = true
     bothMouseDown = isLeftMouseDown && isRightMouseDown
@@ -234,7 +243,7 @@ export function initKeyboard(deps: KeyboardDeps) {
     if (isLeftMouseDown) leftDragDist += Math.abs(e.movementX) + Math.abs(e.movementY)
     // In FPS the mouse always looks around, locked or not: zooming in by scroll can't take the lock
     if (!isRightMouseDown && !isLeftMouseDown && !fpsMode) return
-    if (aiming && !fpsMode) return
+    // (aiming in third person still moves the camera: right-drag aims the rifle)
     // first person (FPS or zoomed in): mouse up = look up; third person: orbit as before
     lookBy(e.movementX, e.movementY, 'yaw')
 
@@ -275,10 +284,6 @@ export function initKeyboard(deps: KeyboardDeps) {
   const raycaster = new THREE.Raycaster()
   const mouseNDC = new THREE.Vector2()
 
-  // Shared muzzle flash resources (reused per shot, no per-shot allocation)
-  const flashGeometry = new THREE.SphereGeometry(0.15, 8, 8)
-  const flashMaterial = new THREE.MeshBasicMaterial({ color: 0xffff00 })
-
   // Left click = interact with objects OR shoot if holding weapon
   canvas.addEventListener('click', (e) => {
     if (leftDragDist > 5) return // was a drag-to-orbit, not a click
@@ -296,35 +301,8 @@ export function initKeyboard(deps: KeyboardDeps) {
     mouseNDC.x = ((e.clientX - rect.left) / rect.width) * 2 - 1
     mouseNDC.y = -((e.clientY - rect.top) / rect.height) * 2 + 1
 
-    // If holding a weapon, shoot (raycast from camera center)
-    const holdingWeapon = interactions.activeItem?.config.type === 'hold' && !interactions.activeItem.config.carry
-    if (holdingWeapon) {
-      // Shoot from screen center
-      raycaster.setFromCamera(new THREE.Vector2(0, 0), camera)
-      const hits = raycaster.intersectObjects(sceneObjects, true)
-      if (hits.length > 0) {
-        const hit = hits[0]
-        // Muzzle flash effect on hit point (shared geometry/material)
-        const flash = new THREE.Mesh(flashGeometry, flashMaterial)
-        flash.position.copy(hit.point)
-        scene.add(flash)
-        setTimeout(() => scene.remove(flash), 100)
-
-        // Flash the hit object
-        const obj = hit.object as THREE.Mesh
-        if (obj.material && (obj.material as THREE.MeshStandardMaterial).emissive) {
-          const mat = obj.material as THREE.MeshStandardMaterial
-          mat.userData.origEmissive ??= mat.emissive.getHex()
-          if (mat.userData.flashTimer) clearTimeout(mat.userData.flashTimer)
-          mat.emissive.set(0xff0000)
-          mat.userData.flashTimer = setTimeout(() => mat.emissive.setHex(mat.userData.origEmissive), 200)
-        }
-        addChatMessage(`* Hit ${obj.geometry.type} at ${hit.distance.toFixed(1)}m`, 'system-msg')
-      } else {
-        addChatMessage('* Missed!', 'system-msg')
-      }
-      return
-    }
+    // Holding the rifle: it already fired on mousedown
+    if (holdingWeapon()) return
 
     // Normal click: raycast objects
     raycaster.setFromCamera(mouseNDC, camera)
@@ -341,7 +319,7 @@ export function initKeyboard(deps: KeyboardDeps) {
 
   // Right-click while holding weapon = aim/zoom
   canvas.addEventListener('mousedown', async (e) => {
-    if (e.button === 2 && interactions.activeItem?.config.type === 'hold' && !interactions.activeItem.config.carry) {
+    if (e.button === 2 && holdingWeapon()) {
       aiming = true
       camera.fov = 30
       camera.updateProjectionMatrix()

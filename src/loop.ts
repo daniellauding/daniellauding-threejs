@@ -254,6 +254,13 @@ function update(delta: number) {
     // FPS: no head (the camera sits inside it; looking up showed the inside of the cap)
     headBone ??= character.model.getObjectByName('Head') ?? null
     if (headBone) headBone.scale.setScalar(isFpsMode() ? 0.001 : 1)
+    // FPS: anything closer than ~0.4 m (chest, the hoodie's neck) is cut by the near
+    // plane, so looking down shows legs, feet and hands, not the inside of the hood
+    const near = isFpsMode() ? 0.4 : 0.1
+    if (camera.near !== near) {
+      camera.near = near
+      camera.updateProjectionMatrix()
+    }
   }
 
   // Camera orbits around player (WoW-style: independent of character facing)
@@ -282,7 +289,11 @@ function update(delta: number) {
     camera.position.copy(eyePos)
     // Slight forward offset so you can see your own hands/body below
     lookDir.set(-Math.sin(fpsYaw), 0, -Math.cos(fpsYaw))
-    camera.position.addScaledVector(lookDir, 0.15)
+    // looking down, the eyes move forward over the toes (a head bending forward),
+    // so the camera never looks into the hoodie's neck from inside the body
+    const down = Math.max(0, -Math.sin(cam.pitch))
+    camera.position.addScaledVector(lookDir, 0.22 + down * 0.35)
+    camera.position.y -= down * 0.12
 
     lookDir.set(
       -Math.sin(fpsYaw) * Math.cos(cam.pitch),

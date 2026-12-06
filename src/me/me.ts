@@ -8,7 +8,7 @@ import type { OrbitRig } from './camera'
 import { BODY_RADIUS, GRAVITY, moveBody, STEP_UP, supportAt, type Bounds } from './physics'
 import { ALLOWED, STATES, WAVE_TIME, type EnterArgs, type StateName } from './states'
 import { CHAIR, CLIP_SPEED, JUMP_VELOCITY, MAX_TURN, MUG, SEAT, SPEED, STAND_TALL_AFTER, TURN_RATE } from './tuning'
-import { handRaise, handToMouth, limitArms, lookAt, makeMug, recline, relaxArms, sinkIntoSeat, standTall, Typing, waveArm } from './body'
+import { handRaise, handToMouth, limitArms, pullArms, lookAt, makeMug, recline, relaxArms, sinkIntoSeat, standTall, Typing, waveArm } from './body'
 import type { ClipKey } from './clips'
 
 type Loco = 'idle' | 'walk' | 'run' | 'duck' | 'sneak'
@@ -61,6 +61,8 @@ export class Me {
   onArrive: (() => void) | null = null
   /** Hop at the start of the next frame (safe from inside a state update) */
   pendingHop = false
+  /** Pulling a page section: unit vector from him towards the camera, on the floor */
+  readonly pullDir = new THREE.Vector3(0, 0, 1)
   /** Analog input from a drag or on-screen buttons: x right, y towards the viewer (screen), run */
   pad: { x: number; y: number; run: boolean } | null = null
   /** Talking (speech bubble) until this clock time: stands still facing the camera */
@@ -149,6 +151,14 @@ export class Me {
 
   get grounded() {
     return ['idle', 'walk', 'run', 'duck', 'sneak', 'dance', 'wave', 'drinking'].includes(this.state)
+  }
+
+  /** Pulling: face the camera, step backwards (away from it) */
+  pullStep(dt: number) {
+    this.turnTo(Math.atan2(this.pullDir.x, this.pullDir.z), dt)
+    this.vel.set(0, 0, 0)
+    const sp = 0.7 * Math.min(1, this.t * 3)
+    this.pos.y = moveBody(this.pos, -this.pullDir.x * sp * dt, -this.pullDir.z * sp * dt, this.desk, this.bounds)
   }
 
   /** The mount refused this frame's step (it would leave the picture) */
@@ -800,6 +810,12 @@ export class Me {
       root.updateMatrixWorld(true)
       const w = THREE.MathUtils.smoothstep(handRaise(av, side), 0, 1)
       handToMouth(av, side, w)
+    }
+
+    // pulling the page: both hands forward and down, gripping the bottom edge of the picture
+    if (this.state === 'pulling') {
+      root.updateMatrixWorld(true)
+      pullArms(av, this.pullDir, Math.min(1, this.t * 4))
     }
 
     // 8. typing at the desk

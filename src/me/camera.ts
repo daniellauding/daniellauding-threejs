@@ -23,6 +23,12 @@ export class OrbitRig {
   readonly targetT = new THREE.Vector3()
   /** Extra target follow (0 = fixed, 1 = locked on the character) */
   follow = 0.35
+  /** Don't follow him when he walks towards the camera (lets him come up close) */
+  holdToward = false
+  /** Extra target height and pitch (close-up: look at his face, from eye level) */
+  liftY = 0
+  pitchOffset = 0
+  private readonly _fd = new THREE.Vector3()
   private drag: { x: number; y: number; yaw: number; pitch: number; id: number } | null = null
 
   private home: CameraHome
@@ -151,12 +157,24 @@ export class OrbitRig {
     this.yaw += (this.yawT - this.yaw) * a
     this.pitch += (this.pitchT - this.pitch) * a
     this.distance += (this.distT - this.distance) * a
-    if (focus) this.targetT.lerpVectors(this.home.target, focus, this.follow).setY(this.home.target.y)
+    if (focus) {
+      const d = this._fd.subVectors(focus, this.home.target).setY(0)
+      if (this.holdToward) {
+        // the part of his offset that points at the camera is not followed
+        const sx = Math.sin(this.yaw)
+        const cz = Math.cos(this.yaw)
+        const toward = d.x * sx + d.z * cz
+        if (toward > 0) d.set(d.x - toward * sx, 0, d.z - toward * cz)
+      }
+      this.targetT.copy(this.home.target).addScaledVector(d, this.follow)
+      this.targetT.y = this.home.target.y + this.liftY
+    }
     this.target.lerp(this.targetT, 1 - Math.exp(-dt * 3))
-    const c = Math.cos(this.pitch)
+    const pitch = this.pitch + this.pitchOffset
+    const c = Math.cos(pitch)
     this.camera.position.set(
       this.target.x + Math.sin(this.yaw) * c * this.distance,
-      this.target.y + Math.sin(this.pitch) * this.distance,
+      this.target.y + Math.sin(pitch) * this.distance,
       this.target.z + Math.cos(this.yaw) * c * this.distance,
     )
     this.camera.lookAt(this.target)

@@ -274,6 +274,9 @@ export class ScreenPainter {
   private mask: HTMLCanvasElement
   private rect: { x: number; y: number; w: number; h: number }
   readonly texture: THREE.CanvasTexture
+  /** Only the screen's pixels (black elsewhere): the desk's emissive map, so the monitor can glow at night */
+  readonly glow: THREE.CanvasTexture
+  private material: THREE.MeshStandardMaterial | null = null
   /** Screen-space canvas (landscape: width = rect.h, height = rect.w) */
   private scr: CanvasRenderingContext2D
   scene: ScreenScene = 'saver'
@@ -301,6 +304,9 @@ export class ScreenPainter {
     c.width = rect.h
     c.height = rect.w
     this.scr = c.getContext('2d')!
+    this.glow = new THREE.CanvasTexture(fx.canvas)
+    this.glow.flipY = texture.flipY
+    this.glow.colorSpace = texture.colorSpace
     this.makeLines()
   }
 
@@ -394,6 +400,10 @@ export class ScreenPainter {
     const outX = outC.getContext('2d')!
     outX.drawImage(base, 0, 0) // full copy once; later frames only repaint the screen rect
     const p = new ScreenPainter(outX, base, fxC.getContext('2d')!, mask, { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 }, tex)
+    material.emissive = new THREE.Color(0xffffff)
+    material.emissiveMap = p.glow
+    material.emissiveIntensity = 0
+    p.material = material
     p.paint(0)
     return p
   }
@@ -426,6 +436,14 @@ export class ScreenPainter {
     this.out.drawImage(this.base, x, y, w, h, x, y, w, h)
     this.out.drawImage(this.fx.canvas, x, y, w, h, x, y, w, h)
     this.texture.needsUpdate = true
+    if (this.material && this.material.emissiveIntensity > 0.001) this.glow.needsUpdate = true
+  }
+
+  /** How much the monitor glows (0 by day, ~1.3 with the lights out) */
+  setGlow(k: number) {
+    if (!this.material) return
+    this.material.emissiveIntensity = k
+    if (k > 0.001) this.glow.needsUpdate = true
   }
 
   private saver(g: CanvasRenderingContext2D, W: number, H: number, t: number) {

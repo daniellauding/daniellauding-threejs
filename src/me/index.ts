@@ -89,6 +89,10 @@ export interface MountOptions {
   outside?: boolean
   /** Hero framing in the container, 0..1 across its width: where the desk corner sits and where he starts */
   frame?: { deskX?: number; startX?: number }
+  /** Page sections he can pull up into view (next/prev section, N, drag up from the bottom of the hero) */
+  sections?: Element[]
+  /** Lights switched off/on (L / emote): the page can follow with a dark theme */
+  onLights?: (on: boolean) => void
 }
 
 export interface MeHandle {
@@ -110,6 +114,11 @@ export interface MeHandle {
   zoomScreen(on?: boolean): void
   /** Window casements (V) */
   openWindow(on?: boolean): void
+  /** Scroll to the next/previous page section (opts.sections); next: he pulls it up */
+  nextSection(): void
+  prevSection(): void
+  /** Room lights (L); off = night: dark room, glowing screen and window, a warm lamp */
+  setLights(on: boolean): void
   /** Sunset view through the window on/off (remembered in localStorage) */
   setView(on: boolean): void
   /** Speech bubble; while it shows and nobody steers he stands still facing the camera.
@@ -203,7 +212,8 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   const pmrem = new THREE.PMREMGenerator(renderer)
   scene.environment = pmrem.fromScene(new RoomEnvironment(), 0.04).texture
   scene.environmentIntensity = 0.45
-  scene.add(new THREE.HemisphereLight(0xffffff, 0xcfc3f5, 1.1))
+  const hemi = new THREE.HemisphereLight(0xffffff, 0xcfc3f5, 1.1)
+  scene.add(hemi)
   const sun = new THREE.DirectionalLight(0xfff6ee, 1.5)
   const SUN_OFFSET = new THREE.Vector3(-2.5, 6, 4)
   sun.position.copy(SUN_OFFSET)
@@ -326,7 +336,7 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     }
   }
   const openWindow = (on?: boolean) => desk.window.setOpen(on ?? !desk.window.isOpen)
-  wheel.onRoom = (item) => (item === 'window' ? openWindow() : setView(!viewOn))
+  wheel.onRoom = (item) => (item === 'window' ? openWindow() : item === 'lights' ? setLights(!lightsOn) : setView(!viewOn))
 
   // ---- right-click: the object's own menu (chair, window, computer, shelf), empty floor: the emote wheel
   const menu = new ContextMenu()
@@ -485,6 +495,8 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
       if (code === 'KeyV') return openWindow()
       if (code === 'KeyZ') return zoomScreen()
       if (code === 'KeyO' && (me.seatedNow || me.nearDesk() || me.chairDistance() < 1.6)) return opts.onComputer?.()
+      if (code === 'KeyL') return setLights(!lightsOn)
+      if (code === 'KeyN') return keys.shift ? prevSection() : nextSection()
     }
     const d = /^Digit([1-9])$/.exec(code)
     if (d && wheel.open) wheel.pick(Number(d[1]) - 1)
@@ -618,13 +630,15 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
       hints.style = next === 'mobile' ? 'touch' : 'keys'
     }
     if (!strip) Object.assign(bounds, BOUNDS[next])
-    // scrollOnWalk needs a front edge to push against: keep the hero room small then
-    if (next === 'hero' && opts.scrollOnWalk) Object.assign(bounds, { minX: -3.4, maxX: 3.4, minZ: -2.2, maxZ: 1.5 })
     rig.camera.fov = 30
     rig.camera.updateProjectionMatrix()
     if (next === 'hero') rig.setHome(HERO_VIEW)
     rig.maxDist = next === 'hero' ? 26 : 18
     rig.follow = next === 'mobile' ? 0.3 : 0.35
+    // hero: walking towards the camera is not followed, so he can come up close
+    rig.holdToward = next === 'hero'
+    rig.liftY = 0
+    rig.pitchOffset = 0
     if (prev === 'strip' || strip || first) {
       chair.position.copy(chair.home)
       chair.yaw = chair.homeYaw
@@ -656,17 +670,157 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   })
   io.observe(container)
 
-  // ---- page scroll while walking down (opt-in)
+  // ---- close-up: he may walk up to the camera; it lowers and looks at his face
+  /** Closest he may come to the camera (m, on the floor): his head and shoulders fill the picture */
+  const NEAR = 1.6
+  /** He stood at the close-up limit and pushed on towards the camera this frame */
+  let atFront = false
+  const closeUp = () => {
+    atFront = false
+    if (mode !== 'hero') return
+    const c = rig.camera.position
+    const dx = me.pos.x - c.x
+    const dz = me.pos.z - c.z
+    const d = Math.hypot(dx, dz)
+    if (d < NEAR && me.grounded) {
+      // undo the step that came closer, keep the sideways part
+      const k = NEAR / Math.max(d, 1e-3)
+      const nx = c.x + dx * k
+      const nz = c.z + dz * k
+      me.avatar.root.position.x += nx - me.pos.x
+      me.avatar.root.position.z += nz - me.pos.z
+      me.pos.x = nx
+      me.pos.z = nz
+      me.avatar.root.updateMatrixWorld(true)
+      atFront = me.axis().y > 0
+    }
+    // 5 m away: the usual view; at the limit: target at face height, camera at eye level
+    const k = THREE.MathUtils.smoothstep(5 - d, 0, 5 - NEAR)
+    rig.liftY = k * 0.7
+    rig.pitchOffset = -k * 0.15
+    me.pullDir.set(-dx, 0, -dz).normalize()
+  }
+
+  // ---- page scroll while walking down (opt-in): a real scroll, ~1200 px/s, eased.
+  // Starts only once he is right up at the camera, so free roaming and the
+  // close-up are untouched. scrollTo(instant) because a page with
+  // scroll-behavior: smooth turns every scrollBy into a restarted animation (a crawl).
   let scrollV = 0
+  let scrollY = 0
   const scrollStep = (dt: number) => {
-    if (!opts.scrollOnWalk || mode !== 'hero') return
-    let want = me.scrollIntent()
-    if (want < 0 && !(container.getBoundingClientRect().top < 0 && window.scrollY > 0)) want = 0
-    const target = want * (keys.shift ? 1500 : 800) * (reduced ? 0.5 : 1)
-    const rate = want ? 3 : 6 // ease in gently, ease out a bit faster
+    if (!opts.scrollOnWalk || mode !== 'hero' || pageAnim) return
+    let want = 0
+    // with page sections, pushing on pulls the next section instead (sectionStep)
+    if (atFront && !sections.length && ['walk', 'run', 'sneak'].includes(me.state)) want = 1
+    // walking away again while the hero is partly scrolled out: back up
+    else if (me.axis().y < 0 && container.getBoundingClientRect().top < 0 && window.scrollY > 0 && ['walk', 'run', 'sneak'].includes(me.state)) want = -1
+    const target = want * (keys.shift ? 2000 : 1200) * (reduced ? 0.5 : 1)
+    const rate = want ? 4 : 7 // ease in, ease out a bit faster
+    if (Math.abs(scrollV) < 1) scrollY = window.scrollY
     scrollV += (target - scrollV) * (1 - Math.exp(-dt * rate))
-    if (Math.abs(scrollV) > 1) window.scrollBy(0, scrollV * dt)
-    else scrollV = 0
+    if (Math.abs(scrollV) > 1) {
+      scrollY = Math.max(0, scrollY + scrollV * dt)
+      window.scrollTo({ top: scrollY, behavior: 'instant' })
+    } else scrollV = 0
+  }
+
+  // ---- page sections: he pulls the next one up
+  const sections = (opts.sections ?? []).filter((e): e is HTMLElement => e instanceof HTMLElement)
+  let pageAnim = 0
+  const scrollPageTo = (top: number, ms: number, done?: () => void) => {
+    cancelAnimationFrame(pageAnim)
+    const from = window.scrollY
+    const to = Math.max(0, Math.min(top, document.documentElement.scrollHeight - innerHeight))
+    if (reduced || ms <= 0) {
+      window.scrollTo({ top: to, behavior: 'instant' })
+      pageAnim = 0
+      done?.()
+      return
+    }
+    const t0 = performance.now()
+    const stepPage = () => {
+      const u = Math.min(1, (performance.now() - t0) / ms)
+      const e = u < 0.5 ? 4 * u * u * u : 1 - (-2 * u + 2) ** 3 / 2
+      window.scrollTo({ top: from + (to - from) * e, behavior: 'instant' })
+      if (u < 1) pageAnim = requestAnimationFrame(stepPage)
+      else {
+        pageAnim = 0
+        done?.()
+      }
+    }
+    pageAnim = requestAnimationFrame(stepPage)
+  }
+  const sectionTop = (el: HTMLElement) => el.getBoundingClientRect().top + window.scrollY
+  const nextSection = () => {
+    const next = sections.map(sectionTop).find((t) => t > window.scrollY + 8)
+    if (next === undefined || pageAnim) return
+    // he grabs the bottom edge of the picture and walks backwards while the page slides up
+    if (mode === 'hero' && me.grounded && onScreen && !reduced) me.go('pulling')
+    scrollPageTo(next, 1100, () => {
+      if (me.state === 'pulling') me.go('idle')
+    })
+  }
+  const prevSection = () => {
+    const tops = sections.map(sectionTop).filter((t) => t < window.scrollY - 8)
+    if (pageAnim) return
+    scrollPageTo(tops.length ? tops[tops.length - 1] : 0, 900)
+  }
+  // at the front edge with sections: pushing on pulls the next section instead of a plain scroll
+  let pushFor = 0
+  const sectionStep = (dt: number) => {
+    if (!sections.length || mode !== 'hero') return
+    pushFor = atFront ? pushFor + dt : 0
+    if (pushFor > 0.45) {
+      pushFor = -2
+      nextSection()
+    }
+  }
+  // mouse: press near the bottom of the hero and drag up = pull the next section
+  let dragUp: { y: number; id: number } | null = null
+  canvas.addEventListener('pointerdown', (e) => {
+    if (!sections.length || mode !== 'hero' || e.button !== 0) return
+    const r = canvas.getBoundingClientRect()
+    if (e.clientY > r.bottom - r.height * 0.16) dragUp = { y: e.clientY, id: e.pointerId }
+  })
+  const onDragUp = (e: PointerEvent) => {
+    if (!dragUp || e.pointerId !== dragUp.id) return
+    if (dragUp.y - e.clientY > 70) {
+      dragUp = null
+      me.pad = null
+      nextSection()
+    }
+  }
+  const onDragEnd = (e: PointerEvent) => {
+    if (dragUp && e.pointerId === dragUp.id) dragUp = null
+  }
+  window.addEventListener('pointermove', onDragUp)
+  window.addEventListener('pointerup', onDragEnd)
+
+  // ---- lights out: dark room, the monitor and the window glow, a warm desk lamp
+  const lamp = new THREE.PointLight(0xffb36b, 0, 4.5, 1.6)
+  lamp.position.set(-0.55, 1.35, -0.05).applyMatrix4(desk.group.matrixWorld)
+  scene.add(lamp)
+  let lightsOn = true
+  let night = 0
+  const DAY = { hemi: hemi.intensity, sun: sun.intensity, rim: rim.intensity, env: scene.environmentIntensity, exp: renderer.toneMappingExposure, win: desk.window.light.intensity }
+  const setLights = (on: boolean) => {
+    if (on === lightsOn) return
+    lightsOn = on
+    opts.onLights?.(on)
+  }
+  const lightsStep = (dt: number) => {
+    night += ((lightsOn ? 0 : 1) - night) * (reduced ? 1 : 1 - Math.exp(-dt * 4))
+    if (Math.abs(night - Math.round(night)) < 0.001) night = Math.round(night)
+    const k = night
+    hemi.intensity = DAY.hemi * (1 - 0.85 * k)
+    sun.intensity = DAY.sun * (1 - 0.92 * k)
+    rim.intensity = DAY.rim * (1 - 0.7 * k)
+    scene.environmentIntensity = DAY.env * (1 - 0.8 * k)
+    renderer.toneMappingExposure = DAY.exp * (1 - 0.12 * k)
+    desk.window.light.intensity = DAY.win * (1 - k)
+    lamp.intensity = 2.6 * k
+    desk.screen?.setGlow(1.3 * k)
+    desk.window.setNight(k)
   }
 
   // ---- loop
@@ -752,6 +906,9 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     else me.lookTarget.copy(rig.camera.position)
     me.update(dt)
     keepInFrame()
+    closeUp()
+    sectionStep(dt)
+    lightsStep(dt)
     activityStep(dt)
     textStep(dt)
     if (mode !== 'strip') {
@@ -841,6 +998,9 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
       me.steerRun = false
     },
     toggleWheel: () => wheel.toggle(),
+    nextSection,
+    prevSection,
+    setLights,
     zoomScreen,
     openWindow,
     setView,
@@ -858,6 +1018,9 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
       touch.dispose()
       dragWalk.dispose()
       pad.dispose()
+      cancelAnimationFrame(pageAnim)
+      window.removeEventListener('pointermove', onDragUp)
+      window.removeEventListener('pointerup', onDragEnd)
       menu.dispose()
       window.removeEventListener('pointerup', onRightUp)
       push?.dispose()

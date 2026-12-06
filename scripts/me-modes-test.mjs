@@ -345,6 +345,64 @@ async function open(query, viewport, touch = false) {
   await ctx.close()
 }
 
+// ---------------------------------------------------------------- full-width hero: close-up, page sections, lights
+{
+  const { page, ctx, ev, metrics } = await open('page=full', { width: 1440, height: 900 })
+  await ev('d.step(1)')
+  // walk towards the camera: he comes up close, the head stays in the picture
+  await ev(`d.press('ArrowDown'); d.step(4.1); d.release('ArrowDown'); d.step(0.8)`)
+  let m = await metrics()
+  const dist = await ev('const c = me.rig.camera.position; return Math.hypot(me.pos.x - c.x, me.pos.z - c.z)')
+  const rect = await ev('return d.canvasRect()')
+  check('close-up: he comes right up to the camera (1.6 m)', dist < 1.75 && dist > 1.5, +dist.toFixed(2))
+  check('close-up: the head is in the picture', m.headScreen[1] > rect[1] + 10 && m.headScreen[1] < rect[1] + rect[3] * 0.6, { head: m.headScreen, rect })
+  await page.screenshot({ path: path.join(OUT, 'hero-7-closeup.png') })
+  check('close-up: the page has not scrolled yet', (await page.evaluate(() => scrollY)) === 0, await page.evaluate(() => scrollY))
+  // pushing on at the front: he grabs the edge and pulls the next section up
+  const workTop = await page.evaluate(() => document.getElementById('work').getBoundingClientRect().top + scrollY)
+  await ev(`d.press('ArrowDown'); d.step(0.6)`)
+  check('pushing on at the front: he pulls (grabs the edge)', (await metrics()).state === 'pulling', (await metrics()).state)
+  await sleep(450)
+  await ev('d.step(0.3)')
+  await page.screenshot({ path: path.join(OUT, 'hero-8-pull.png') })
+  await sleep(1000)
+  await ev(`d.release('ArrowDown')`)
+  check('…and the page is at the next section', Math.abs((await page.evaluate(() => scrollY)) - workTop) < 3, { scrollY: await page.evaluate(() => scrollY), workTop })
+  await ev('h.prevSection()')
+  await sleep(1100)
+  check('prevSection → back to the top', (await page.evaluate(() => scrollY)) === 0, await page.evaluate(() => scrollY))
+  await page.keyboard.press('KeyN')
+  await sleep(1300)
+  check('N → next section', Math.abs((await page.evaluate(() => scrollY)) - workTop) < 3)
+  await page.evaluate(() => scrollTo(0, 0))
+  await sleep(200)
+  // lights out (L): night, the page is told
+  await ev(`me.reset(1.2, 0.2, 0); d.step(0.3)`)
+  await page.keyboard.press('KeyL')
+  await ev('d.step(1.5)')
+  check('L → lights out, onLights(false) (page dark)', await page.evaluate(() => document.body.classList.contains('dark')))
+  await page.screenshot({ path: path.join(OUT, 'hero-9-night.png') })
+  await page.keyboard.press('KeyL')
+  await ev('d.step(1.5)')
+  check('L again → lights on', !(await page.evaluate(() => document.body.classList.contains('dark'))))
+  await ctx.close()
+}
+
+// ---------------------------------------------------------------- scrollOnWalk without sections: a real scroll
+{
+  const { page, ctx, ev } = await open('scroll=1', { width: 1280, height: 800 })
+  await ev(`d.press('ArrowDown'); d.step(5)`)
+  const y0 = await page.evaluate(() => scrollY)
+  await ev('d.step(1)')
+  const y1 = await page.evaluate(() => scrollY)
+  check('walking on at the front scrolls the page ~1200 px/s', y1 - y0 > 700, { y0, y1 })
+  await ev(`d.release('ArrowDown'); d.step(1)`)
+  const y2 = await page.evaluate(() => scrollY)
+  await ev('d.step(0.5)')
+  check('…and eases to a stop', (await page.evaluate(() => scrollY)) - y2 < 5, { y2, y3: await page.evaluate(() => scrollY) })
+  await ctx.close()
+}
+
 // ---------------------------------------------------------------- mobile (touch, game pad)
 {
   const { page, ctx, ev, metrics } = await open('mode=mobile', { width: 390, height: 844 }, true)

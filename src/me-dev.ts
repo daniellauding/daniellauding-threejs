@@ -26,13 +26,15 @@ mountMe(document.getElementById('me')!, {
   wander: !test || q.has('wander'),
   keys: 'global',
   wheelZoom: scroll ? 'modifier' : 'always',
-  scrollOnWalk: scroll,
+  scrollOnWalk: scroll || q.get('page') === 'full',
   greet: !test,
   debug: test,
   lang: q.get('lang') === 'en' ? 'en' : 'sv',
   pushText: page ? [...document.querySelectorAll('.hero-text h1, .hero-text p')] : undefined,
   panEls: page ? [document.querySelector('.hero-text')!] : undefined,
-  frame: q.get('page') === 'full' ? { deskX: 0.78, startX: 0.62 } : undefined,
+  frame: q.get('page') === 'full' ? { deskX: 0.8, startX: 0.64 } : undefined,
+  sections: q.get('page') === 'full' ? [...document.querySelectorAll('.sect')] : undefined,
+  onLights: (on) => document.body.classList.toggle('dark', !on),
   onComputer: () => {
     document.body.dataset.computer = String(Number(document.body.dataset.computer ?? 0) + 1)
   },

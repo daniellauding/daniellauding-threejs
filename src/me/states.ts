@@ -13,10 +13,10 @@ export type StateName =
   | 'jump' | 'hanging'
   | 'walkToChair' | 'sittingDown' | 'seated' | 'ridingChair' | 'leaningBack' | 'sleeping' | 'standingUp'
   | 'held' | 'thrown'
-  | 'dance' | 'wave' | 'drinking' | 'sipping' | 'lying' | 'sideLying' | 'handstand'
+  | 'dance' | 'wave' | 'drinking' | 'sipping' | 'lying' | 'sideLying' | 'handstand' | 'pulling'
 
 const LOCO: StateName[] = ['idle', 'walk', 'run', 'duck', 'sneak']
-const GROUND_TO: StateName[] = [...LOCO, 'jump', 'walkToChair', 'sittingDown', 'held', 'dance', 'wave', 'drinking', 'lying', 'sideLying', 'handstand']
+const GROUND_TO: StateName[] = [...LOCO, 'jump', 'walkToChair', 'sittingDown', 'held', 'dance', 'wave', 'drinking', 'lying', 'sideLying', 'handstand', 'pulling']
 
 export const ALLOWED: Record<StateName, StateName[]> = {
   idle: GROUND_TO,
@@ -42,6 +42,7 @@ export const ALLOWED: Record<StateName, StateName[]> = {
   lying: ['idle', 'held', 'jump', 'sideLying'],
   sideLying: ['idle', 'held', 'jump', 'lying'],
   handstand: ['idle', 'held'],
+  pulling: [...LOCO, 'held'],
 }
 
 /** Parameters a transition may hand to the next state's enter() */
@@ -348,6 +349,19 @@ export const STATES: Record<StateName, StateDef> = {
       if ((x || y) && m.t > 0.8) return 'idle'
     },
     key: (m, code) => ((code === 'Space' || code === 'KeyE') && m.t > 0.5 ? 'idle' : undefined),
+  },
+
+  /**
+   * Pulling the next page section up: faces the camera, reaches for the bottom
+   * edge of the picture and walks backwards while the page scrolls (the mount
+   * drives the scroll and ends the state).
+   */
+  pulling: {
+    enter: (m) => m.avatar.play('walk', { fade: 0.25, timeScale: -0.75 }),
+    update(m, dt) {
+      m.pullStep(dt)
+      if (m.t > 2.2) return 'idle'
+    },
   },
 
   /** Handstand_Flip once, in place, then back to idle */

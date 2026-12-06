@@ -46,6 +46,12 @@ export class WindowWall {
   private layers: { mesh: THREE.Mesh; mat: THREE.MeshBasicMaterial }[] = []
   readonly wallZ: number
   readonly light: THREE.SpotLight
+  private patch!: THREE.MeshBasicMaterial
+
+  /** Night (lights out, 0..1): the daylight patch on the floor goes */
+  setNight(k: number) {
+    this.patch.color.setScalar(1 - k)
+  }
 
   constructor(wallZ: number, opts: RoomOptions = {}) {
     this.wallZ = wallZ
@@ -155,6 +161,7 @@ export class WindowWall {
     patch.rotation.x = -Math.PI / 2
     patch.position.set(cx + 0.1, 0.004, wallZ + 1.25)
     this.inside.add(patch)
+    this.patch = patch.material as THREE.MeshBasicMaterial
 
     // ---- the view: stencil writer in the opening, three layers behind it
     const hole = new THREE.Mesh(

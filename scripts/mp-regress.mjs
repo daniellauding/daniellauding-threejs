@@ -13,7 +13,7 @@ const { chromium } = require(process.env.PLAYWRIGHT_CORE ?? '/Users/daniellaudin
 const exe = process.env.CHROME ?? `${os.homedir()}/Library/Caches/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-mac-arm64/chrome-headless-shell`
 const BASE = process.env.BASE_URL ?? 'http://localhost:4798/'
 const NEW = process.env.NEW_URL ?? 'http://localhost:4797/'
-const PARTY = process.env.PARTY ?? 'localhost:1999'
+const PARTY = process.env.PARTY ?? 'localhost:8787'
 const OUT = path.resolve(process.env.OUT ?? 'qa/regress')
 fs.mkdirSync(OUT, { recursive: true })
 

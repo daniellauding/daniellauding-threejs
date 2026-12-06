@@ -2,7 +2,7 @@
  * Protocol client: says hello on every (re)connect, keeps a ping going and
  * hands parsed server messages to the game layer.
  */
-import { connectTransport, partyUrl, type Transport } from './transport'
+import { connectTransport, type Transport } from './transport'
 import { PROTOCOL_VERSION, PROTOCOL_FEATURES, parseServerMsg, type ClientMsg, type ServerMsg } from './protocol'
 
 export interface NetClientOptions {
@@ -17,18 +17,24 @@ export interface NetClientOptions {
 
 const PING_MS = 2000
 
-/** A stable id per browser tab (PartyKit uses it as the connection id) */
+/** A stable id per browser tab (the server uses it as the connection id, `_pk`) */
 function connectionId() {
   try {
     const k = 'mp-conn-id'
     const have = sessionStorage.getItem(k)
     if (have) return have
-    const id = crypto.randomUUID()
+    const id = randomId()
     sessionStorage.setItem(k, id)
     return id
   } catch {
-    return crypto.randomUUID()
+    return randomId()
   }
+}
+
+/** crypto.randomUUID needs a secure page (https or localhost); a phone on http://<tailscale-ip> has only getRandomValues */
+function randomId() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID()
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), (b) => b.toString(16).padStart(2, '0')).join('')
 }
 
 export class NetClient {
@@ -39,7 +45,7 @@ export class NetClient {
 
   constructor(o: NetClientOptions) {
     o.onStatus('connecting')
-    this.t = connectTransport(partyUrl(o.host, o.room, this.id), {
+    this.t = connectTransport({ host: o.host, room: o.room, id: this.id }, {
       open: () => {
         this.send({ t: 'hello', v: PROTOCOL_VERSION, name: o.name, character: o.character, spectator: o.spectator, f: PROTOCOL_FEATURES })
         this.ping()

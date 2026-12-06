@@ -1,7 +1,7 @@
 // Multiplayer check for weapons 2: machinegun damage, a rocket's splash (server-side),
 // the explosion seen by the other player, a horse under a mounted player, health in the HUD.
 //
-//   npx partykit dev --port 2001 &   npm run build && npx vite preview --port 4813 &
+//   npx wrangler dev --port 2001 &   npm run build && npx vite preview --port 4813 &
 //   SCENE_URL=http://localhost:4813/ PARTY=localhost:2001 node scripts/mp-weapons2-qa.mjs
 import { createRequire } from 'node:module'
 import os from 'node:os'

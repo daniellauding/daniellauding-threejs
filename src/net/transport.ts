@@ -1,5 +1,7 @@
+import PartySocket from 'partysocket'
+
 /**
- * Transport: one WebSocket to the PartyKit room, reconnecting with backoff.
+ * Transport: one WebSocket (partysocket) to the arena room, reconnecting with backoff.
  * Knows nothing about the game; swap this file to move to another host
  * (a dedicated server, Steam relay, WebRTC) without touching the protocol.
  */
@@ -17,57 +19,58 @@ export interface TransportEvents {
   close(willRetry: boolean): void
 }
 
+export interface TransportTarget {
+  host: string
+  room: string
+  /** connection id (the server's `_pk`): stable per tab, so a reconnect is the same player */
+  id: string
+}
+
 /** A dev server on this machine or the local/Tailscale network: plain ws/http */
 export function isLocalHost(host: string) {
   return /^(localhost|127\.0\.0\.1|0\.0\.0\.0|\[::1\]|192\.168\.|10\.|100\.)/.test(host)
 }
 
-/** PartyKit room URL: ws(s)://<host>/parties/main/<room>?_pk=<id> */
-export function partyUrl(host: string, room: string, id: string) {
-  const proto = isLocalHost(host) ? 'ws' : 'wss'
-  return `${proto}://${host}/parties/main/${encodeURIComponent(room)}?_pk=${encodeURIComponent(id)}`
-}
-
-export function connectTransport(url: string, on: TransportEvents, opts: { maxRetries?: number } = {}): Transport {
+/** ws(s)://<host>/parties/main/<room>?_pk=<id>, reconnecting like the old hand-rolled socket */
+export function connectTransport(target: TransportTarget, on: TransportEvents, opts: { maxRetries?: number } = {}): Transport {
   const maxRetries = opts.maxRetries ?? 8
-  let ws: WebSocket | null = null
   let retries = 0
   let closedByUs = false
-  let timer: ReturnType<typeof setTimeout> | null = null
-
-  const open = () => {
-    ws = new WebSocket(url)
+  const socket = new PartySocket({
+    host: target.host,
+    room: target.room,
+    id: target.id,
+    protocol: isLocalHost(target.host) ? 'ws' : 'wss',
     // a server that never answers: give up on this attempt after 5 s
-    const connectTimeout = setTimeout(() => { if (ws && ws.readyState === WebSocket.CONNECTING) ws.close() }, 5000)
-    ws.onopen = () => {
-      clearTimeout(connectTimeout)
-      retries = 0
-      on.open()
-    }
-    ws.onmessage = (e) => { if (typeof e.data === 'string') on.message(e.data) }
-    ws.onclose = () => {
-      clearTimeout(connectTimeout)
-      if (closedByUs) return
-      const willRetry = retries < maxRetries
-      on.close(willRetry)
-      if (!willRetry) return
-      const delay = Math.min(10000, 500 * 1.6 ** retries++) * (0.8 + Math.random() * 0.4)
-      timer = setTimeout(open, delay)
-    }
-  }
-  open()
+    connectionTimeout: 5000,
+    minReconnectionDelay: 400 + Math.random() * 200,
+    reconnectionDelayGrowFactor: 1.6,
+    maxReconnectionDelay: 10000,
+    // never replay what was sent while offline (a burst of stale snapshots would trip the rate limit)
+    maxEnqueuedMessages: 0,
+  })
+  socket.addEventListener('open', () => {
+    retries = 0
+    on.open()
+  })
+  socket.addEventListener('message', (e) => { if (typeof e.data === 'string') on.message(e.data) })
+  socket.addEventListener('close', () => {
+    if (closedByUs) return
+    const willRetry = retries++ < maxRetries
+    if (!willRetry) { closedByUs = true; socket.close() }
+    on.close(willRetry)
+  })
 
   return {
     send(data) {
-      if (ws && ws.readyState === WebSocket.OPEN) ws.send(data)
+      if (socket.readyState === WebSocket.OPEN) socket.send(data)
     },
     close() {
       closedByUs = true
-      if (timer) clearTimeout(timer)
-      ws?.close()
+      socket.close()
     },
     get connected() {
-      return !!ws && ws.readyState === WebSocket.OPEN
+      return socket.readyState === WebSocket.OPEN
     },
   }
 }

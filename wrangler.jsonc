@@ -1,0 +1,17 @@
+// The multiplayer arena (party/server.ts) as a Cloudflare Worker + Durable Object.
+// SQLite-backed Durable Objects run on the Workers free plan. See NET.md.
+//   npx wrangler dev --ip 0.0.0.0 --port 8787
+//   npx wrangler deploy
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "daniellauding-arena",
+  "main": "party/server.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "durable_objects": {
+    // binding "Main" → /parties/main/<room>, the URL the client already uses
+    "bindings": [{ "name": "Main", "class_name": "ArenaServer" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ArenaServer"] }],
+  "observability": { "enabled": true }
+}

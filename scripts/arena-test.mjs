@@ -1,4 +1,4 @@
-// Unit tests for the arena rules (party/arena.ts): no PartyKit, no browser.
+// Unit tests for the arena rules (party/arena.ts): no server, no browser (PARTY=host:port adds a live pass).
 //   node scripts/arena-test.mjs        (Node 22.18+: runs the .ts directly)
 import { Arena } from '../party/arena.ts'
 import { PROTOCOL_VERSION, RAIL_COOLDOWN_MS, RESPAWN_MS, TIMEOUT_MS, cleanText, parseClientMsg } from '../src/net/protocol.ts'
@@ -155,6 +155,88 @@ check('parse rejects junk', parseClientMsg('{nope') === null && parseClientMsg('
   t.advance(TIMEOUT_MS + 1)
   t.arena.tick(t.now)
   check('silent players time out after 10 s', !t.arena.players.has('b') && t.of('leave').some((m) => m.id === 'b' && m.reason === 'timeout'))
+}
+
+// ---- the real server (party/server.ts on wrangler dev), only with PARTY=host:port
+//   npx wrangler dev --port 8787 &   PARTY=localhost:8787 node scripts/arena-test.mjs
+if (process.env.PARTY) await live(process.env.PARTY)
+
+async function live(host) {
+  const http = await import('node:http')
+  const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
+  const base = `http://${host}/parties/main`
+  const info = async () => (await fetch(`${base}/arena`)).json()
+
+  const before = await info()
+  check('live: GET /parties/main/arena answers', typeof before.online === 'number' && Array.isArray(before.top), before)
+  check('live: other rooms do not exist', (await fetch(`${base}/elsewhere`)).status === 404)
+  const cors = await fetch(`${base}/arena`, { headers: { origin: 'https://daniellauding-threejs.netlify.app' } })
+  check('live: the site may read it (CORS)', cors.headers.get('access-control-allow-origin') === 'https://daniellauding-threejs.netlify.app')
+  const foreign = await fetch(`${base}/arena`, { headers: { origin: 'https://example.com' } })
+  check('live: other sites get no CORS header', !foreign.headers.get('access-control-allow-origin'))
+  const upgrade = (origin) => new Promise((resolve) => {
+    const [hostname, port] = host.split(':')
+    const req = http.request({ hostname, port, path: '/parties/main/arena?_pk=probe', headers: {
+      origin, connection: 'Upgrade', upgrade: 'websocket', 'sec-websocket-version': '13', 'sec-websocket-key': 'dGhlIHNhbXBsZSBub25jZQ==',
+    } })
+    req.on('upgrade', (_res, socket) => { socket.destroy(); resolve(101) })
+    req.on('response', (res) => { res.resume(); resolve(res.statusCode) })
+    req.on('error', () => resolve(0))
+    req.end()
+  })
+  check('live: a socket from another site is refused', (await upgrade('https://example.com')) === 403)
+  check('live: a socket from the site is accepted', (await upgrade('https://daniellauding-threejs.netlify.app')) === 101)
+
+  const tag = Math.random().toString(36).slice(2, 7)
+  const client = (id) => {
+    const ws = new WebSocket(`ws://${host}/parties/main/arena?_pk=${id}`)
+    const got = []
+    ws.addEventListener('message', (e) => got.push(JSON.parse(e.data)))
+    const opened = new Promise((r) => ws.addEventListener('open', r))
+    const until = async (pred, ms = 4000) => {
+      for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(20)) { const m = got.find(pred); if (m) return m }
+      return null
+    }
+    return { ws, got, opened, until, send: (m) => ws.send(JSON.stringify(m)) }
+  }
+  const snapAt = (p) => ({ t: 's', s: { p, v: [0, 0, 0], y: 0, pt: 0, a: 'idle', w: 2, m: '' } })
+  const a = client(`a-${tag}`), b = client(`b-${tag}`)
+  await Promise.all([a.opened, b.opened])
+  a.send({ t: 'hello', v: PROTOCOL_VERSION, name: `Ann${tag}`, character: 'daniel', spectator: false, f: 1 })
+  const wa = await a.until((m) => m.t === 'welcome')
+  check('live: welcome, connection id from _pk', wa && wa.id === `a-${tag}` && wa.f >= 1, wa && { id: wa.id, f: wa.f })
+  b.send({ t: 'hello', v: PROTOCOL_VERSION, name: `Bo${tag}`, character: 'daniel', spectator: false, f: 1 })
+  const wb = await b.until((m) => m.t === 'welcome')
+  check('live: the other player sees the join', !!(await a.until((m) => m.t === 'join' && m.player.id === `b-${tag}`)))
+  b.send({ t: 'chat', text: 'hej' })
+  check('live: chat relayed with the name', !!(await a.until((m) => m.t === 'chat' && m.text === 'hej' && m.name === `Bo${tag}`)))
+  b.send({ t: 'ping', c: 1, rtt: 0 })
+  check('live: pong', !!(await b.until((m) => m.t === 'pong' && m.c === 1)))
+
+  // walk B up to A (≤ 40 m/s, under the speed clamp), then a railgun frag
+  const pa = wa.spawn, pb = [...wb.spawn]
+  a.send(snapAt(pa)); b.send(snapAt(pb))
+  for (let i = 0; i < 200; i++) {
+    const dx = pa[0] - pb[0], dz = pa[2] - 5 - pb[2], d = Math.hypot(dx, dz)
+    if (d < 0.5) break
+    const step = Math.min(d, 3.5)
+    pb[0] += (dx / d) * step; pb[2] += (dz / d) * step; pb[1] = pa[1]
+    b.send(snapAt(pb)); a.send(snapAt(pa))
+    await sleep(100)
+  }
+  check('live: state snapshots at 15 Hz', !!(await a.until((m) => m.t === 'state' && m.list.some(([id]) => id === `b-${tag}`))))
+  await sleep(600)
+  a.send({ t: 'shot', o: [pa[0], pa[1] + 1.4, pa[2] - 0.4], e: [pb[0], pb[1] + 1.1, pb[2] + 0.3], hit: `b-${tag}` })
+  check('live: the server accepts the hit and scores a frag', !!(await a.until((m) => m.t === 'kill' && m.killer === `a-${tag}`)))
+
+  a.ws.close()
+  check('live: leaving is broadcast', !!(await b.until((m) => m.t === 'leave' && m.id === `a-${tag}`)))
+  await sleep(300)
+  const after = await info()
+  check('live: the frag reached the top list (Durable Object storage)', after.top.some((e) => e.name === `Ann${tag}` && e.frags === 1), after.top)
+  b.ws.close()
+  await sleep(300)
+  console.log(`live: top list now ${JSON.stringify(after.top.map((e) => `${e.name}:${e.frags}`))}`)
 }
 
 console.log(fails ? `\n${fails} FAILED` : '\nall ok')

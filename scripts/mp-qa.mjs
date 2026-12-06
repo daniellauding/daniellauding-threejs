@@ -1,12 +1,12 @@
 // QA for multiplayer (src/net, party/): two players and a spectator against a
-// local PartyKit server. Join with names and characters, see each other move,
+// local arena server (wrangler dev). Join with names and characters, see each other move,
 // chat, a railgun frag, scoreboard, respawn, leaving.
 //
-//   npx partykit dev --port 1999 &
+//   npm run arena:dev &                        (wrangler dev on :8787)
 //   npm run build && npx vite preview --port 4797 &
 //   node scripts/mp-qa.mjs                      → qa/mp/*.png
 //
-//   SCENE_URL (default http://localhost:4797/)   PARTY (default localhost:1999)
+//   SCENE_URL (default http://localhost:4797/)   PARTY (default localhost:8787)
 import { createRequire } from 'node:module'
 import fs from 'node:fs'
 import os from 'node:os'
@@ -16,7 +16,7 @@ const require = createRequire(import.meta.url)
 const { chromium } = require(process.env.PLAYWRIGHT_CORE ?? '/Users/daniellauding/Work/instinctly/internal/scrape-instagram/node_modules/playwright-core')
 const exe = process.env.CHROME ?? `${os.homedir()}/Library/Caches/ms-playwright/chromium_headless_shell-1248/chrome-headless-shell-mac-arm64/chrome-headless-shell`
 const BASE = process.env.SCENE_URL ?? 'http://localhost:4797/'
-const PARTY = process.env.PARTY ?? 'localhost:1999'
+const PARTY = process.env.PARTY ?? 'localhost:8787'
 const OUT = path.resolve(process.env.OUT ?? 'qa/mp')
 fs.mkdirSync(OUT, { recursive: true })
 const url = `${BASE}?test=1&mp=1&party=${encodeURIComponent(PARTY)}`

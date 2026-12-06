@@ -10,14 +10,21 @@
     "typecheck": "tsc --noEmit",
     "test:me": "node scripts/me-test.mjs",
     "build:embed": "tsc --noEmit && vite build -c vite.embed.config.ts && node scripts/embed-size.mjs",
-    "test:modes": "node scripts/me-modes-test.mjs"
+    "test:modes": "node scripts/me-modes-test.mjs",
+    "arena:dev": "wrangler dev --ip 0.0.0.0 --port 8787",
+    "arena:typecheck": "tsc -p party",
+    "test:arena": "node scripts/arena-test.mjs"
   },
   "devDependencies": {
+    "@cloudflare/workers-types": "^5.20261203.1",
     "@types/three": "^0.184.1",
+    "partyserver": "^0.5.10",
     "typescript": "~6.0.2",
-    "vite": "^8.0.4"
+    "vite": "^8.0.4",
+    "wrangler": "^4.171.0"
   },
   "dependencies": {
+    "partysocket": "^1.3.0",
     "three": "^0.184.0"
   }
 }

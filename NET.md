@@ -7,11 +7,11 @@ unchanged until the build has `VITE_PARTY_HOST` (or the URL has `?mp=1`).
 
 | Layer | Files | Knows about |
 |---|---|---|
-| Transport | `src/net/transport.ts` | one WebSocket, reconnect with backoff |
+| Transport | `src/net/transport.ts` | one WebSocket (partysocket), reconnect with backoff |
 | Protocol | `src/net/protocol.ts` (shared with the server) | message shapes, version, limits, parsing |
 | Game sync (client) | `src/net/game.ts`, `remote.ts`, `snapshot.ts`, `characters.ts` | lobby, snapshots, remote players, hits, chat, HUD |
-| Rules (server) | `party/arena.ts` | hp, frags, respawns, sanity checks, top list (no PartyKit in it) |
-| Host adapter | `party/server.ts`, `partykit.json` | PartyKit room "arena" |
+| Rules (server) | `party/arena.ts` | hp, frags, respawns, sanity checks, top list (no host code in it) |
+| Host adapter | `party/server.ts`, `wrangler.jsonc` | PartyServer Durable Object, room "arena", origin check |
 | UI | `src/ui/lobby.ts`, `src/ui/mpHud.ts`, `src/ui/lobby.css` | lobby, scoreboard, kill feed, name tags |
 
 Hooks into the existing game (all no-ops when multiplayer is off):
@@ -101,28 +101,52 @@ and servers ignore the new messages, so nothing breaks either way; a client only
   other weapons (1–4, Q last); a respawn puts you back to the railgun alone.
 - Health in the bottom HUD is the server's number.
 
+## Server (Cloudflare Worker + Durable Object)
+
+Hosted PartyKit shut down on 23 Oct 2026, so the arena runs on
+[PartyServer](https://docs.partykit.io/guides/migrate-to-partyserver/) in Daniel's own
+Cloudflare account: `party/server.ts` is a Worker whose `ArenaServer` class is a
+SQLite-backed Durable Object (works on the Workers free plan), configured in `wrangler.jsonc`.
+
+- The binding is called `Main`, so the URL is the same as on PartyKit:
+  `wss://<host>/parties/main/arena?_pk=<connection id>`. Only the room `arena` exists
+  (any other name is a 404, so nobody can create rooms).
+- The top list is in the Durable Object's storage (key `top`) and survives restarts and deploys.
+- Pages allowed to connect (WebSocket `Origin`) and to read the GET with CORS:
+  `https://daniellauding-threejs.netlify.app` (and `<id>--daniellauding-threejs.netlify.app`
+  deploy previews), `localhost`/`127.0.0.1`, the Mac on Tailscale `100.99.52.126`, and
+  home-network addresses (`192.168.*`, `10.*`). Others get 403. Edit `ALLOWED_ORIGIN` in
+  `party/server.ts` to add one.
+- Not hibernating: the room runs a 15 Hz clock while anyone is connected and stops it when empty.
+- The client uses `partysocket` (`src/net/transport.ts`), loaded only with the multiplayer chunk.
+
 ## Run locally
 
 ```sh
-npx partykit dev --port 1999          # the arena server (state in .partykit/)
-npm run build && npx vite preview --port 4797
-open "http://localhost:4797/?mp=1"     # ?mp=1 without VITE_PARTY_HOST → <this host>:1999
+npm run arena:dev                      # npx wrangler dev --ip 0.0.0.0 --port 8787 (state in .wrangler/)
+npm run build && npx vite preview --host 0.0.0.0 --port 4797
+open "http://localhost:4797/?mp=1"     # ?mp=1 without VITE_PARTY_HOST → <this host>:8787
 ```
 
 From a phone on the same network or Tailscale, open `http://<mac-ip>:4797/?mp=1`: the
-client then looks for the server on `<mac-ip>:1999`. `?party=<host:port>` picks another
-server (local network addresses and `*.partykit.dev` only).
+client then looks for the server on `<mac-ip>:8787`. `?party=<host:port>` picks another
+server (local network addresses and `*.workers.dev` only).
 
-Tests: `node scripts/arena-test.mjs` (rules, no browser), `node scripts/mp-qa.mjs`
-(two players + a spectator in headless Chromium), `node scripts/mp-regress.mjs`
-(the old features, before vs. after, multiplayer off/online/offline).
+Tests: `node scripts/arena-test.mjs` (rules, no browser; with `PARTY=localhost:8787` it
+also drives the real server on `wrangler dev`: CORS, origin check, join, chat, a frag,
+the stored top list), `npm run arena:typecheck`, `node scripts/mp-qa.mjs` (two players +
+a spectator in headless Chromium, `PARTY=localhost:8787`), `node scripts/mp-weapons2-qa.mjs`,
+`node scripts/mp-regress.mjs` (the old features, before vs. after, multiplayer off/online/offline).
 
 ## Go live (needs Daniel)
 
-1. `npx partykit login` (GitHub login, once).
-2. `npx partykit deploy` in the repo root. It prints the host, e.g.
-   `daniellauding-arena.<github-user>.partykit.dev`. Check it: `curl https://<host>/parties/main/arena`.
-3. Netlify → Site settings → Environment variables: `VITE_PARTY_HOST=<host>` (no `https://`).
+1. Once: open https://dash.cloudflare.com → Workers & Pages, so the account gets its
+   `<subdomain>.workers.dev` (the account has none yet; `wrangler deploy` also offers to make one).
+2. `npx wrangler deploy` in the repo root (logged in: `npx wrangler whoami`). It prints the URL,
+   `https://daniellauding-arena.<subdomain>.workers.dev`. Check it:
+   `curl https://daniellauding-arena.<subdomain>.workers.dev/parties/main/arena` → `{"online":0,…}`.
+3. Netlify → Site settings → Environment variables:
+   `VITE_PARTY_HOST=daniellauding-arena.<subdomain>.workers.dev` (no `https://`).
 4. Redeploy the site. The lobby now opens on load; `?mp=0` turns it off for one visit.
 
-Until step 3 nothing changes on the live site.
+Until step 3 nothing changes on the live site. Logs: `npx wrangler tail daniellauding-arena`.

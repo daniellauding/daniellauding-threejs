@@ -29,5 +29,6 @@ test-output
 # Embed bundle (npm run build:embed)
 dist-embed
 
-# PartyKit local dev state (npx partykit dev)
+# Arena server local state (npx wrangler dev; .partykit from the old PartyKit dev server)
+.wrangler
 .partykit

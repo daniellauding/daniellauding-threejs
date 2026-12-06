@@ -419,7 +419,9 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
     desk.monitor(mc, mn)
     // close enough that the monitor fills the view, with a little air
     const v = THREE.MathUtils.degToRad(rig.camera.fov) / 2
-    const dist = Math.max(0.3 / Math.tan(v), 0.52 / (Math.tan(v) * rig.camera.aspect))
+    // fit the monitor (0.85 × 0.42 m + air), but never further back than the room in
+    // front of the wall allows, and never nearer than the near plane needs
+    const dist = THREE.MathUtils.clamp(Math.max(0.3 / Math.tan(v), 0.52 / (Math.tan(v) * rig.camera.aspect)), 0.5, 2.4)
     rig.focus(mc.clone().addScaledVector(mn, dist).add(new THREE.Vector3(0, 0.02, 0)), mc.clone())
   }
   const screenHit = (x: number, y: number, r: number) => {
@@ -677,7 +679,8 @@ export async function mountMe(container: HTMLElement, opts: MountOptions = {}): 
   let atFront = false
   const closeUp = () => {
     atFront = false
-    if (mode !== 'hero') return
+    // the monitor close-up owns the camera; its position says nothing about him
+    if (mode !== 'hero' || rig.focused || rig.focusAmount > 0.01) return
     const c = rig.camera.position
     const dx = me.pos.x - c.x
     const dz = me.pos.z - c.z

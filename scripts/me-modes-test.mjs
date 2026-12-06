@@ -388,6 +388,27 @@ async function open(query, viewport, touch = false) {
   await ctx.close()
 }
 
+// ---------------------------------------------------------------- monitor close-up with a framed hero: the screen stays in the picture
+for (const [w, h] of [[1440, 900], [1920, 1080], [1280, 1400]]) {
+  const { page, ctx, ev } = await open('page=full', { width: w, height: h })
+  await ev('d.step(1); h.zoomScreen(true)')
+  for (const t of [0.5, 3]) {
+    await ev(`d.step(${t === 0.5 ? 0.5 : 2.5})`)
+    const v = await ev(`const T = d.three; const c = new T.Vector3(), n = new T.Vector3(); me.desk.monitor(c, n);
+      // the monitor's four corners on screen
+      const g = me.desk.group, out = []
+      for (const [x, y] of [[-0.42, -0.2], [0.42, -0.2], [-0.42, 0.2], [0.42, 0.2]]) {
+        const p = new T.Vector3(0.05 + x, 1.16 + y, -0.08).applyMatrix4(g.matrixWorld).project(me.rig.camera); out.push([+p.x.toFixed(2), +p.y.toFixed(2), +p.z.toFixed(3)]) }
+      return out`)
+    const inPic = v.every(([x, y, z]) => Math.abs(x) < 1 && Math.abs(y) < 1 && z < 1)
+    check(`zoomScreen ${w}×${h} after ${t}s: the whole monitor is in the picture`, inPic, v)
+    await page.screenshot({ path: path.join(OUT, `zoom-${w}x${h}-${t}s.png`) })
+  }
+  await ev('h.zoomScreen(false); d.step(2)')
+  check(`zoomScreen ${w}×${h}: back to the framed view`, await ev('return me.rig.focusAmount < 0.01 && me.rig.camera.view && me.rig.camera.view.enabled'))
+  await ctx.close()
+}
+
 // ---------------------------------------------------------------- scrollOnWalk without sections: a real scroll
 {
   const { page, ctx, ev } = await open('scroll=1', { width: 1280, height: 800 })

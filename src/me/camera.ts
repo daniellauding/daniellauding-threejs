@@ -179,6 +179,8 @@ export class OrbitRig {
     )
     this.camera.lookAt(this.target)
     this.focusW += ((this.focusOn ? 1 : 0) - this.focusW) * Math.min(1, dt * 3.5)
+    if (this.focusW < 0.001) this.focusW = 0
+    if (this.viewShift) this.applyShift()
     if (this.focusW > 0.002) {
       const e = this.focusW * this.focusW * (3 - 2 * this.focusW)
       this._p.copy(this.camera.position).lerp(this.focusPos, e)
@@ -190,10 +192,28 @@ export class OrbitRig {
 
   /** Horizontal shift of the picture in px (frames the scene left/right without changing the perspective) */
   viewShift = 0
+  private size = [1, 1]
+  private appliedShift = NaN
 
   resize(w: number, h: number) {
+    this.size = [w, Math.max(h, 1)]
     this.camera.aspect = w / Math.max(h, 1)
-    if (this.viewShift) this.camera.setViewOffset(w, h, this.viewShift, 0, w, h)
+    this.appliedShift = NaN
+    this.applyShift()
+  }
+
+  /**
+   * The frame shift, faded out during a close-up: shifted, the monitor ended up
+   * off-centre – on wide or tall containers out of the picture altogether, so
+   * only the wall around it showed.
+   */
+  private applyShift() {
+    const k = this.focusW * this.focusW * (3 - 2 * this.focusW)
+    const s = Math.round(this.viewShift * (1 - k))
+    if (s === this.appliedShift) return
+    this.appliedShift = s
+    const [w, h] = this.size
+    if (s) this.camera.setViewOffset(w, h, s, 0, w, h)
     else this.camera.clearViewOffset()
     this.camera.updateProjectionMatrix()
   }

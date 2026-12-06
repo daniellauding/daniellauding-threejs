@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
 
-export type InteractionType = 'hold' | 'sit' | 'ride' | 'decoration'
+export type InteractionType = 'hold' | 'sit' | 'ride' | 'decoration' | 'mount'
 
 /**
  * Scale an object so its bounding-box height equals `meters`.
@@ -193,6 +193,8 @@ export class InteractionManager {
   items: Interactable[] = []
   nearestItem: Interactable | null = null
   activeItem: Interactable | null = null
+  /** On a horse (or summoning one): no "ride" prompt for the horses standing about */
+  blockMount = false
   private promptEl: HTMLDivElement
   private lastPromptText = ''
   private lastPromptClass = 'hidden'
@@ -220,6 +222,7 @@ export class InteractionManager {
     for (const item of this.items) {
       if (item.isActive) continue
       if (!item.model) continue
+      if (item.config.type === 'mount' && this.blockMount) continue
       const dist = playerPos.distanceTo(item.model.position)
       if (dist < (item.config.radius || 2) && dist < nearestDist) {
         nearestDist = dist
@@ -230,8 +233,10 @@ export class InteractionManager {
     // Show/hide prompt (only write to DOM on change)
     // Touch: the prompt itself is the button (there is no G key), also for letting go again
     const touch = COARSE.matches
-    const holding = touch && this.activeItem && this.activeItem.config.name !== 'Rifle'
-    if ((this.nearestItem && !this.activeItem) || holding) {
+    // a horse to ride wins over what is in his hands (riding holsters the rifle)
+    const horse = this.nearestItem?.config.type === 'mount'
+    const holding = touch && this.activeItem && this.activeItem.config.name !== 'Rifle' && !horse
+    if ((this.nearestItem && (!this.activeItem || horse)) || holding) {
       const raw = holding
         ? (this.activeItem!.config.type === 'sit' ? 'Tap to stand up' : this.activeItem!.config.type === 'ride' ? 'Tap to get off' : 'Tap to drop')
         : (this.nearestItem!.config.promptText || 'Press G')

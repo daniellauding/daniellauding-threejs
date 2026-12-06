@@ -74,6 +74,9 @@ export const actionHooks = {
   mount: () => {},
   /** May the rifle be raised now? (not on the mount) */
   canAim: () => true,
+  /** Gamepad D-pad right / left: next / previous weapon (src/weapon/arsenal.ts) */
+  nextWeapon: () => {},
+  prevWeapon: () => {},
 }
 
 let aimDeps: { character: Character; interactions: InteractionManager; interactionAnims: Record<string, AnimationDef> } | null = null
@@ -201,7 +204,8 @@ function firstPerson() {
 
 /** Mouse look: up = look up in first person; in third person the orbit keeps its feel */
 function lookBy(dx: number, dy: number, yawTarget: 'yaw' | 'alt') {
-  const s = 0.003
+  // aiming down sights: slower look, for fine aim
+  const s = 0.003 * (aiming ? 0.55 : 1)
   if (yawTarget === 'yaw') cam.yaw -= dx * s
   else altYawOffset -= dx * s
   if (firstPerson()) cam.pitch = THREE.MathUtils.clamp(cam.pitch - dy * s, -FP_PITCH, FP_PITCH)

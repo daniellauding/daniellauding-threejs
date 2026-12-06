@@ -8,11 +8,11 @@ import {
   DROP_DISTANCE, CHARACTER_HEIGHT, PLAYER_SPEED, SPRINT_MULTIPLIER,
   JUMP_FORCE, GRAVITY, CROUCH_HEIGHT, PRONE_HEIGHT,
 } from './constants'
-import { scene, camera, renderer, registerCollidable, refreshCollidableFor } from './scene'
-import { initChat, addChatMessage } from './ui/chat'
+import { scene, camera, renderer, registerCollidable, refreshCollidableFor, sceneObjects } from './scene'
+import { initChat, addChatMessage, addChatCommand, isChatActive } from './ui/chat'
 import { initEmotePanel, emotePanel } from './ui/emotePanel'
 import { initMenu } from './ui/menu'
-import { initKeyboard, toggleFpsMode, isAiming, cancelAim, isFpsMode, cam, keys } from './input/keyboard'
+import { initKeyboard, toggleFpsMode, isAiming, cancelAim, isFpsMode, cam, keys, actionHooks } from './input/keyboard'
 import { props } from './props'
 import { initTouch } from './input/touch'
 import { initGamepad } from './input/gamepad'
@@ -20,6 +20,7 @@ import { initLoop, startLoop } from './loop'
 import { switchEnvironment, envState } from './environment'
 import { registerProp, propFor } from './props'
 import { Weapon } from './weapon'
+import { Arsenal } from './weapon/arsenal'
 import { initTps, tpsApi } from './tps'
 import { multiplayerHost } from './net/enabled'
 
@@ -77,6 +78,14 @@ async function triggerEmote(emote: Emote) {
 }
 
 async function handleInteraction() {
+  // Horses standing in the arena: G rides (the rifle is holstered as on the summoned one), G again gets off
+  if (tpsApi.stable?.ridden && tpsApi.mount.mounted) { tpsApi.mount.dismount('* Dismounted'); return }
+  const near = interactions.nearestItem
+  if (near?.config.type === 'mount' && !interactionState.isSitting && !interactionState.isRiding) {
+    tpsApi.stable.ride(near)
+    return
+  }
+
   const item = interactions.activeItem
 
   // Already interacting → stop
@@ -195,6 +204,30 @@ function throwHeld() {
 // --- Rifle: hold pose, viewmodel, shooting, shooting range ---
 const weapon = new Weapon({ character, interactions, player })
 
+/** Weapons 2: the rifle into his hands as G would (for drawing another weapon with empty hands) */
+async function equipCarrier(): Promise<boolean> {
+  const rifle = interactions.items.find((it) => it.config.type === 'hold' && !it.config.carry)
+  if (!rifle?.model || !character.model || interactions.activeItem || interactionState.isSitting || interactionState.isRiding) return false
+  rifle.model.quaternion.identity()
+  rifle.attachToBone(character.model, rifle.config.attachBone || 'RightHand')
+  rifle.isActive = true
+  interactions.activeItem = rifle
+  await character.setUpperBody(interactionAnims.rifleHold)
+  return true
+}
+
+// --- Weapons 2: slots 1–4, hands, physics by material, health, pickups, HUD ---
+const arsenal = new Arsenal({
+  weapon, character, interactions, player,
+  equip: equipCarrier,
+  say: (m) => addChatMessage(m, 'system-msg'),
+  onHurt: () => tpsApi.damage(),
+})
+weapon.arsenal = arsenal
+actionHooks.nextWeapon = () => arsenal.cycle(1)
+actionHooks.prevWeapon = () => arsenal.cycle(-1)
+weapon.react = (obj, dir, strength) => arsenal.physics.hit(obj, dir, strength)
+
 // --- Wire up modules (keydown order matters: keyboard → emote panel → chat → menu) ---
 // Touch: tapping the "Tap to pick up / drop" prompt does what G does
 {
@@ -249,6 +282,18 @@ const gameLoaded = character.load(scene, {
 
   const rifle = interactableItems.find((it) => it.config.type === 'hold' && !it.config.carry)
   if (rifle) weapon.init(rifle)
+  if (rifle) arsenal.init(rifle)
+
+  // Weapons 2: loose things a shot knocks about (heavier ones move less)
+  const MASS = [3, 4, 1, 1, 1.5] // cube, pillar, octahedron, icosahedron, torus knot
+  sceneObjects.forEach((o, i) => arsenal.physics.add(o, MASS[i] ?? 1.5))
+  for (const it of interactableItems) {
+    if (!it.model) continue
+    if (it.config.name === 'Chair') arsenal.physics.add(it.model, 2.2, it)
+    if (it.config.name === 'Skateboard') arsenal.physics.add(it.model, 1.2, it)
+  }
+  // riderless horses flinch when hit, and at a blast nearby
+  arsenal.physics.addReactor((obj) => tpsApi.stable.flinch(obj), (at, r) => tpsApi.stable.startle(at, r))
 
   // Log bone names for debugging attachments
   if (character.model) {
@@ -274,9 +319,23 @@ if (partyHost) {
   }))
 }
 
+// --- Bots for testing (offline): /bot add, /bot remove, /bots N, B adds one (src/bots, loaded on first use) ---
+let botsMod: Promise<typeof import('./bots')> | null = null
+const bots = () => (botsMod ??= import('./bots')).then((m) => m.getBots({ character, interactions, player, weapon, arsenal, loaded: gameLoaded, say: (t) => addChatMessage(t, 'system-msg') }))
+addChatCommand((text) => {
+  const m = text.toLowerCase().trim().match(/^\/(bots?)(?:\s+(add|remove|clear|\d+))?$/)
+  if (!m) return false
+  void bots().then((b) => b.command(m[2] ?? (m[1] === 'bots' ? 'list' : 'add')))
+  return true
+})
+document.addEventListener('keydown', (e) => {
+  if (e.code !== 'KeyB' || e.repeat || isChatActive()) return
+  void bots().then((b) => b.command('add'))
+})
+
 // --- Test hook (?test=1): read-only access for the screenshot/QA scripts ---
 if (new URLSearchParams(location.search).has('test')) {
-  ;(window as unknown as { __game: unknown }).__game = { THREE, scene, camera, player, character, interactions, interactionState, handleInteraction, throwHeld, cam, keys, props, toggleFpsMode, weapon, tps: tpsApi }
+  ;(window as unknown as { __game: unknown }).__game = { THREE, scene, camera, player, character, interactions, interactionState, handleInteraction, throwHeld, cam, keys, props, toggleFpsMode, weapon, tps: tpsApi, arsenal, bots }
 }
 
 // --- Start the game loop ---

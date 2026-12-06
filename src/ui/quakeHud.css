@@ -1,0 +1,226 @@
+/* --- Weapons 2: bottom HUD (health, armour, weapon slots) – same glass panel as the ammo counter --- */
+#q-hud {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  z-index: 20;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 8px;
+  color: white;
+  background: rgba(0, 0, 0, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 8px;
+  backdrop-filter: blur(8px);
+  transition: opacity 0.2s;
+}
+#q-hud.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+/* the key hints make room for it (they share the bottom row) */
+body.q-hud-on #instructions {
+  opacity: 0;
+}
+.q-vitals {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 0 10px 0 4px;
+  border-right: 1px solid rgba(255, 255, 255, 0.15);
+}
+.q-stat {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-variant-numeric: tabular-nums;
+}
+.q-stat svg {
+  width: 18px;
+  height: 18px;
+  fill: currentColor;
+}
+.q-stat b {
+  min-width: 3ch;
+  font-size: 26px;
+  font-weight: 700;
+  line-height: 1;
+}
+.q-hp svg {
+  color: #ff6b6b;
+}
+.q-ar svg {
+  color: #6bc4ff;
+}
+.q-ar b {
+  color: rgba(255, 255, 255, 0.6);
+}
+.q-hp.low b {
+  color: #ff6b6b;
+}
+.q-slots {
+  display: flex;
+  gap: 4px;
+}
+.q-slot {
+  position: relative;
+  width: 56px;
+  height: 42px;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.04);
+  color: rgba(255, 255, 255, 0.28);
+  font: inherit;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+  -webkit-tap-highlight-color: transparent;
+  touch-action: manipulation;
+  transition: background 0.1s, border-color 0.1s, color 0.1s;
+}
+.q-slot svg {
+  width: 30px;
+  height: 20px;
+  fill: currentColor;
+}
+.q-slot .q-key {
+  position: absolute;
+  top: 2px;
+  left: 4px;
+  font-size: 9px;
+  font-weight: 700;
+}
+.q-slot .q-n {
+  min-height: 11px;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1;
+  font-variant-numeric: tabular-nums;
+}
+.q-slot.owned {
+  color: rgba(255, 255, 255, 0.8);
+}
+.q-slot.owned.low .q-n {
+  color: #ff6b6b;
+}
+.q-slot.current {
+  color: white;
+  border-color: #ffcc88;
+  background: rgba(255, 204, 136, 0.16);
+}
+.q-slot:focus-visible {
+  outline: 2px solid #6bc4ff;
+  outline-offset: 1px;
+}
+/* hurt: red at the edges, fades out */
+#q-vignette {
+  position: fixed;
+  inset: 0;
+  z-index: 15;
+  pointer-events: none;
+  opacity: 0;
+  background: radial-gradient(ellipse at center, transparent 45%, rgba(214, 58, 58, 0.6) 100%);
+}
+#q-center {
+  position: fixed;
+  top: 36%;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 22;
+  color: white;
+  font-size: 22px;
+  font-weight: 700;
+  white-space: nowrap;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.8);
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+#q-center.hidden {
+  opacity: 0;
+}
+
+/* --- Reticle per weapon (data-w on the crosshair): the railgun keeps its ticks and dot --- */
+#weapon-crosshair[data-w="mg"]::before,
+#weapon-crosshair[data-w="rl"]::before,
+#weapon-crosshair[data-w="gr"]::before {
+  inset: auto;
+  left: 50%;
+  top: 50%;
+  margin: 0;
+  transform: translate(-50%, -50%);
+  background: none;
+  border: 1.5px solid currentColor;
+}
+#weapon-crosshair[data-w="mg"]::after,
+#weapon-crosshair[data-w="rl"]::after,
+#weapon-crosshair[data-w="gr"]::after {
+  display: none;
+}
+/* machinegun: a circle as wide as the spread (blooms while firing or moving, tight when aiming) */
+#weapon-crosshair[data-w="mg"]::before {
+  width: var(--s, 24px);
+  height: var(--s, 24px);
+  border-radius: 50%;
+  transition: width 0.06s, height 0.06s;
+}
+/* rockets: a ring round the dot */
+#weapon-crosshair[data-w="rl"]::before {
+  width: 18px;
+  height: 18px;
+  border-width: 2px;
+  border-radius: 50%;
+}
+/* grenade: an arc under the dot (the throw arc itself is drawn in the world) */
+#weapon-crosshair[data-w="gr"]::before {
+  width: 16px;
+  height: 8px;
+  top: calc(50% + 7px);
+  border-width: 2px;
+  border-top: none;
+  border-radius: 0 0 10px 10px;
+}
+
+@media (pointer: coarse), (max-width: 768px) {
+  /* phone: the bottom belongs to the stick, the action bar and the ammo counter */
+  #q-hud {
+    top: 10px;
+    bottom: auto;
+    gap: 6px;
+    padding: 4px 6px;
+  }
+  .q-vitals {
+    gap: 8px;
+    padding: 0 6px 0 2px;
+  }
+  .q-stat b {
+    font-size: 18px;
+  }
+  .q-stat svg {
+    width: 14px;
+    height: 14px;
+  }
+  .q-slot {
+    width: 44px;
+    height: 44px;
+  }
+  .q-slot svg {
+    width: 24px;
+    height: 16px;
+  }
+  /* multiplayer / bots: under the player counter in the corner */
+  body:has(#mp-corner) #q-hud {
+    top: 96px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #weapon-crosshair[data-w="mg"]::before {
+    transition: none;
+  }
+}

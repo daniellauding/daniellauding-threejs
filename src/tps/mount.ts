@@ -52,6 +52,8 @@ export class MountSystem {
   private leaving = false
   private time = 0
   private bones: Record<string, THREE.Object3D> = {}
+  /** Riding a horse placed in the arena (src/tps/stable.ts): it stays when he gets off */
+  private placed: { onLeave: () => void; summoned: Horse | null } | null = null
 
   constructor(deps: MountDeps) {
     this.deps = deps
@@ -105,6 +107,7 @@ export class MountSystem {
       this.horse = buildHorse()
       character.model?.traverse((o) => { if ((o as THREE.Bone).isBone) this.bones[o.name] = o })
     }
+    if (!Object.keys(this.bones).length) character.model?.traverse((o) => { if ((o as THREE.Bone).isBone) this.bones[o.name] = o })
     this.horse.root.position.set(player.position.x, player.position.y, player.position.z)
     this.horse.root.rotation.set(0, mountState.heading, 0)
     this.horse.root.scale.setScalar(0.01)
@@ -120,6 +123,26 @@ export class MountSystem {
     this.deps.say('* Mounted (X, fire or crouch to get off)')
   }
 
+  /**
+   * Get on a horse standing in the arena: the same mounted state as the summoned
+   * one (no cast, no pop-in); `onLeave` runs when he gets off, the horse stays put.
+   */
+  mountPlaced(h: Horse, onLeave: () => void) {
+    const { player, character } = this.deps
+    if (this.mounted || this.casting) return
+    // a summoned horse still popping out goes at once
+    if (this.leaving && this.horse) { this.horse.root.removeFromParent(); this.leaving = false }
+    this.placed = { onLeave, summoned: this.horse }
+    if (!Object.keys(this.bones).length) character.model?.traverse((o) => { if ((o as THREE.Bone).isBone) this.bones[o.name] = o })
+    this.horse = h
+    player.position.set(h.root.position.x, 0, h.root.position.z)
+    player.velocity.set(0, 0, 0)
+    player.facingYaw = h.root.rotation.y
+    this.mount()
+    this.pop = 1
+    h.root.scale.setScalar(1)
+  }
+
   /** Off the horse; he keeps the velocity he had (mid-air too) */
   dismount(msg = '* Dismounted') {
     if (!this.mounted) return
@@ -130,6 +153,14 @@ export class MountSystem {
     character.lockedEmote = false
     character.stopEmote()
     this.leaving = true
+    if (this.placed) {
+      // a placed horse stays where he got off; the summoned one comes back next time
+      const { onLeave, summoned } = this.placed
+      this.placed = null
+      this.leaving = false
+      this.horse = summoned
+      onLeave()
+    }
     this.deps.say(msg)
   }
 

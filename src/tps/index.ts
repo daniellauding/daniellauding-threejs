@@ -6,6 +6,7 @@ import type { PlayerState } from '../loop'
 import { scene } from '../scene'
 import { actionHooks, isAiming, isFpsMode, cam } from '../input/keyboard'
 import { MountSystem } from './mount'
+import { Stable } from './stable'
 import { motion, mountState } from './state'
 import { initHud, setStamina } from './hud'
 import { stepMovement, pressCrouch, lockSprint, moveDir, isTurning } from './locomotion'
@@ -31,6 +32,8 @@ interface TpsDeps {
 
 let d: TpsDeps
 export let mount: MountSystem
+/** Horses standing in the arena (G to ride) */
+export let stable: Stable
 const bones: Record<string, THREE.Object3D> = {}
 const feet = new THREE.Vector3()
 
@@ -44,6 +47,7 @@ export function initTps(deps: TpsDeps) {
     say: (m) => { if (m) deps.say(m) },
     busy: () => deps.state.isSitting || deps.state.isRiding,
   })
+  stable = new Stable(scene, deps.interactions, mount)
   initSnapshot({ player: deps.player, character: deps.character, weapon: deps.weapon, mount })
 
   actionHooks.crouch = () => pressCrouch()
@@ -130,6 +134,7 @@ export function tpsModelY() {
 export function tpsCamera(dt: number, altYaw: number, speed: number) {
   const { player, weapon } = d
   mount.update(dt)
+  stable.update(dt)
   feet.copy(player.position)
   const eye = mount.mounted ? mount.riderOffset() + 1.48 : player.height
   const hide = updateCamera(dt, {
@@ -199,5 +204,6 @@ export function damage() {
 export const tpsApi = {
   motion, mountState, rig,
   get mount() { return mount },
+  get stable() { return stable },
   getSnapshot, applySnapshot, damage,
 }

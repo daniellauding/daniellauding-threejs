@@ -90,7 +90,16 @@ export function handleChatCommand(text: string): boolean {
     return true
   }
 
+  // commands added by other modules (/bot …)
+  for (const h of commandHooks) if (h(text)) return true
+
   return false
+}
+
+const commandHooks: Array<(text: string) => boolean> = []
+/** Add a /command handler (returns true when it handled the line) */
+export function addChatCommand(handler: (text: string) => boolean) {
+  commandHooks.push(handler)
 }
 
 // --- Speech bubble ---

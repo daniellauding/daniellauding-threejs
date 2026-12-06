@@ -7,6 +7,8 @@ import { propFor } from '../props'
 import { twoBoneIK, rotateWorld } from '../me/ik'
 import { ShotEffects } from './effects'
 import { Targets } from './targets'
+import type { Arsenal } from './arsenal'
+import type { WeaponId } from './defs'
 
 /**
  * The rifle as a weapon (Quake railgun feel).
@@ -111,7 +113,16 @@ export interface ShotHook {
   /** true when the hit object is the hook's: the weapon then only shows the impact */
   claims(obj: THREE.Object3D): boolean
   fired(muzzle: THREE.Vector3, end: THREE.Vector3, hit: THREE.Object3D | null): void
+  /** Optional (weapons 2): a bullet of another hitscan weapon */
+  bullet?(w: WeaponId, muzzle: THREE.Vector3, end: THREE.Vector3, hit: THREE.Object3D | null, damage: number): void
+  /** Optional: a rocket or grenade left the hand */
+  launched?(w: WeaponId, origin: THREE.Vector3, velocity: THREE.Vector3): void
+  /** Optional: one of our rockets or grenades went off here */
+  exploded?(w: WeaponId, at: THREE.Vector3): void
 }
+
+/** How a loose thing reacts to a hit (src/weapon/physics.ts) */
+export type HitReaction = (obj: THREE.Object3D, dir: THREE.Vector3, strength: number) => 'knock' | 'react' | null
 
 interface WeaponDeps {
   character: Character
@@ -170,6 +181,15 @@ export class Weapon {
   private crosshair: HTMLElement | null = null
   private hitMarkT = 0
   shotHook: ShotHook | null = null
+  /** Weapons 2: the other weapons (slots 2–4); null = the railgun alone, as before */
+  arsenal: Arsenal | null = null
+  /** Weapons 2: knock loose things about / let things react to a rail hit */
+  react: HitReaction | null = null
+  /** Dead (offline health): no shots */
+  disabled = false
+  /** Third person: face the crosshair whenever a weapon is out (Fortnite-style strafe) */
+  strafeOut = true
+  private hudLabel: HTMLSpanElement | null = null
 
   constructor(deps: WeaponDeps) {
     this.deps = deps
@@ -212,10 +232,12 @@ export class Weapon {
 
   /** Third person: turn him towards the crosshair while aiming or just after a shot */
   facesCamera() {
-    return this.holding && !this.firstPerson && (isAiming() || this.sinceShot < RAISED_AFTER_SHOT)
+    return this.holding && !this.firstPerson && (isAiming() || this.sinceShot < RAISED_AFTER_SHOT ||
+      (this.strafeOut && !this.holstered && this.sprintPose < 0.5))
   }
 
   reload() {
+    if (this.arsenal && this.arsenal.current !== 'rail') { this.arsenal.reload(); return }
     if (!this.holding || this.reloading || this.ammo === MAG) return
     this.reloading = true
     this.reloadT = 0
@@ -226,33 +248,20 @@ export class Weapon {
     if (!this.holding || !this.item?.model) return false
     if (this.gate && !this.gate()) return false
     if (this.holstered) return false
+    if (this.disabled) return false
+    // weapons 2: another weapon is out (machinegun, rockets, grenades)
+    if (this.arsenal && this.arsenal.current !== 'rail') return this.arsenal.fire()
     if (this.reloading || this.cooldown > 0) return false
     if (this.ammo <= 0) { this.reload(); return false }
     this.ammo--
     this.cooldown = COOLDOWN
-    this.sinceShot = 0
-    this.kick = 1
-    this.vmKick = 1
-
-    const { character, player } = this.deps
-    // Third person: snap to the crosshair and shoulder the rifle at once
-    if (!this.firstPerson && character.model) {
-      player.facingYaw = cam.yaw + Math.PI
-      character.model.rotation.y = player.facingYaw
-      this.raise = 1
-      this.poseThirdPerson(0)
-    }
+    this.beginShot()
+    this.arsenal?.shake(0.6)
 
     // Hitscan from the screen centre
     camera.updateMatrixWorld()
     this.raycaster.setFromCamera(ZERO2, camera)
-    const list = this.hitList
-    list.length = 0
-    this.targets.collectAlive(list)
-    this.shotHook?.collect(list)
-    for (const o of sceneObjects) list.push(o)
-    for (const it of this.deps.interactions.items) if (!it.isActive && it.model) list.push(it.model)
-    list.push(ground)
+    const list = this.collectHitList(this.hitList)
     const hits = this.raycaster.intersectObjects(list, true)
     const hit = hits[0]
 
@@ -294,6 +303,9 @@ export class Weapon {
           // a loose prop gets knocked along the shot
           body.vel.addScaledVector(this.raycaster.ray.direction, 7).add(_c.set(0, 2, 0))
           this.effects.impact(hit.point, _n, null)
+        } else if (this.react?.(hit.object, this.raycaster.ray.direction, 9) === 'react') {
+          // something alive (a riderless horse) flinches: no scorch, no red flash
+          this.effects.impact(hit.point, _n, null)
         } else {
           this.effects.impact(hit.point, _n, hit.object)
           flashHit(hit.object as THREE.Mesh)
@@ -304,6 +316,59 @@ export class Weapon {
     if (this.ammo === 0) this.reload()
     this.writeHud()
     return true
+  }
+
+  /** A shot went off: kick, and in third person snap to the crosshair and shoulder it */
+  beginShot() {
+    this.sinceShot = 0
+    this.kick = 1
+    this.vmKick = 1
+    const { character, player } = this.deps
+    if (!this.firstPerson && character.model) {
+      player.facingYaw = cam.yaw + Math.PI
+      character.model.rotation.y = player.facingYaw
+      this.raise = 1
+      this.poseThirdPerson(0)
+    }
+  }
+
+  /** Everything a shot can hit right now (targets, other players, shapes, loose items, floor) */
+  collectHitList(list: THREE.Object3D[]) {
+    list.length = 0
+    this.targets.collectAlive(list)
+    this.shotHook?.collect(list)
+    for (const o of sceneObjects) list.push(o)
+    for (const it of this.deps.interactions.items) if (!it.isActive && it.model) list.push(it.model)
+    list.push(ground)
+    return list
+  }
+
+  /** The held weapon's model (third person) and the viewmodel's, plus their scale */
+  get models() {
+    return { world: this.item?.model ?? null, view: this.vmRifle, viewGroup: this.vm, scale: this.worldScale }
+  }
+
+  /** A point on the held weapon (rifle frame, metres) in world space */
+  pointOnWeapon(p: THREE.Vector3, out: THREE.Vector3) {
+    const m = this.firstPerson && this.vmRifle ? this.vmRifle : this.item?.model
+    out.copy(p).divideScalar(this.worldScale)
+    if (!m) return out
+    m.updateWorldMatrix(true, false)
+    return m.localToWorld(out)
+  }
+
+  /** Recoil on the model only (the other weapons call this) */
+  recoil(amount = 1) {
+    this.kick = Math.max(this.kick, amount)
+    this.vmKick = Math.max(this.vmKick, amount)
+  }
+
+  get isFirstPerson() {
+    return this.firstPerson
+  }
+
+  set hitMark(t: number) {
+    this.hitMarkT = t
   }
 
   update(dt: number) {
@@ -326,6 +391,7 @@ export class Weapon {
       this.reloading = false
       this.raise = 0
       this.updateHud(false, dt)
+      this.arsenal?.update(dt)
       return
     }
 
@@ -353,6 +419,7 @@ export class Weapon {
       this.poseThirdPerson(dt)
     }
     this.updateHud(true, dt)
+    this.arsenal?.update(dt)
   }
 
   /** Rifle pose from the body, then both arms reach for it */
@@ -437,7 +504,8 @@ export class Weapon {
     this.bobT += dt * (4 + speed * 1.6)
     const bobAmt = Math.min(speed / 5, 1) * (1 - this.ads * 0.8)
     this.ads += ((isAiming() ? 1 : 0) - this.ads) * Math.min(1, dt * 12)
-    const r = this.reloading ? Math.sin(Math.min(this.reloadT / RELOAD, 1) * Math.PI) : 0
+    const own = this.reloading ? Math.sin(Math.min(this.reloadT / RELOAD, 1) * Math.PI) : 0
+    const r = this.arsenal ? this.arsenal.viewmodelDip(own) : own
     this.vm.position.lerpVectors(VM_HIP, VM_ADS, smooth(this.ads))
     this.vm.position.x += Math.cos(this.bobT) * 0.012 * bobAmt
     this.vm.position.y += Math.abs(Math.sin(this.bobT)) * 0.014 * bobAmt - 0.16 * r
@@ -463,6 +531,7 @@ export class Weapon {
     const label = document.createElement('span')
     label.className = 'ammo-label'
     label.textContent = 'RAIL'
+    this.hudLabel = label
     this.hudCount.className = 'ammo-count'
     const hint = this.hudHint
     hint.className = 'ammo-hint'
@@ -489,6 +558,8 @@ export class Weapon {
   }
 
   private writeHud() {
+    if (this.arsenal && this.arsenal.current !== 'rail') { this.writeOtherHud(); return }
+    if (this.hudLabel && this.hudLabel.textContent !== 'RAIL') { this.hudLabel.textContent = 'RAIL'; this.hudText = '' }
     const text = this.reloading ? '–' : String(this.ammo)
     if (text !== this.hudText) {
       this.hudCount.textContent = text
@@ -499,6 +570,21 @@ export class Weapon {
     this.hud.classList.toggle('reloading', this.reloading)
   }
 
+  /** Ammo panel for the other weapons: magazine, spare rounds, reload */
+  private writeOtherHud() {
+    const a = this.arsenal!
+    const s = a.hudState()
+    if (this.hudLabel && this.hudLabel.textContent !== s.label) this.hudLabel.textContent = s.label
+    const text = `${s.count}|${s.hint}`
+    if (text !== this.hudText) {
+      this.hudCount.textContent = s.count
+      this.hudHint.textContent = s.hint
+      this.hudText = text
+    }
+    this.hud.classList.toggle('low', s.low)
+    this.hud.classList.toggle('reloading', s.reload > 0)
+  }
+
   private updateHud(show: boolean, dt: number) {
     if (show !== this.hudShown) {
       this.hudShown = show
@@ -507,7 +593,8 @@ export class Weapon {
     }
     if (!show) return
     this.writeHud()
-    this.hudBar.style.transform = `scaleX(${this.reloading ? Math.min(this.reloadT / RELOAD, 1) : 0})`
+    const other = this.arsenal && this.arsenal.current !== 'rail' ? this.arsenal.hudState().reload : -1
+    this.hudBar.style.transform = `scaleX(${other >= 0 ? other : this.reloading ? Math.min(this.reloadT / RELOAD, 1) : 0})`
     // hit marker on the crosshair
     this.crosshair ??= document.getElementById('weapon-crosshair')
     if (this.hitMarkT > 0) {

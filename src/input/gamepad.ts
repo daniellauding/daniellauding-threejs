@@ -164,6 +164,8 @@ export function pollGamepad() {
     }
 
     if (pressed(12)) cam.frontView = !cam.frontView // D-up = front view
+    if (pressed(15)) actionHooks.nextWeapon() // D-right / D-left = weapons
+    if (pressed(14)) actionHooks.prevWeapon()
 
     if (pressed(9)) toggleMenu() // Start = menu
 

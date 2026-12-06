@@ -1,0 +1,7 @@
+{
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "types": []
+  },
+  "include": ["functions", "../src/maps/format.ts", "../src/editor/patch.ts"]
+}

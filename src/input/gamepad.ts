@@ -37,6 +37,8 @@ export function initGamepad() {
     joystick.active = false
     keys['GamepadSprint'] = false
     keys['GamepadA'] = false
+    keys['GamepadFire'] = false
+    keys['GamepadReload'] = false
     addChatMessage('* Gamepad disconnected', 'system-msg')
   })
 
@@ -81,6 +83,8 @@ export function pollGamepad() {
   if (isMenuOpen() || quickChatOpen || emoteOpen) {
     keys['GamepadA'] = false
     keys['GamepadSprint'] = false
+    keys['GamepadFire'] = false
+    keys['GamepadReload'] = false
   }
 
   if (isMenuOpen()) {
@@ -157,6 +161,10 @@ export function pollGamepad() {
     if (pressed(12)) cam.frontView = !cam.frontView // D-up = front view
 
     if (pressed(9)) toggleMenu() // Start = menu
+
+    // Bumpers = rifle: RB fires, LB reloads (read by the weapon, only while it is held)
+    keys['GamepadFire'] = gp.buttons[5]?.pressed || false
+    keys['GamepadReload'] = gp.buttons[4]?.pressed || false
   }
 
   // Triggers = sprint (gamepad tracks separately)

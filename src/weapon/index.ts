@@ -1,0 +1,484 @@
+import * as THREE from 'three'
+import type { Character } from '../character'
+import type { Interactable, InteractionManager } from '../interactable'
+import { scene, camera, ground, sceneObjects } from '../scene'
+import { cam, keys, isAiming } from '../input/keyboard'
+import { propFor } from '../props'
+import { twoBoneIK, rotateWorld } from '../me/ik'
+import { ShotEffects } from './effects'
+import { Targets } from './targets'
+
+/**
+ * The rifle as a weapon (Quake railgun feel).
+ *  - Third person: the rifle's pose is set from the body every frame (barrel along
+ *    his facing, low ready at the hip, butt at the shoulder when aiming or firing)
+ *    and both arms reach for it with two-bone IK: right hand on the grip, left
+ *    hand on the forend.
+ *  - First person (his body is hidden): a viewmodel copy of the rifle in the
+ *    lower right of the camera, with bob, recoil, reload dip and aim-down-sights.
+ *  - Fire (left mouse / RB / FIRE button): hitscan from the screen centre, beam
+ *    from the muzzle, flash, sparks and scorch, 10 rounds, R/LB reloads.
+ */
+
+const MAG = 10
+const COOLDOWN = 0.45
+const RELOAD = 1.2
+/** How long the rifle stays shouldered after a shot */
+const RAISED_AFTER_SHOT = 0.9
+const RANGE = 120
+
+// Points on the rifle in metres (rifle 1 m long; X towards the butt, Y up, Z its left side)
+const P_MUZZLE = new THREE.Vector3(-0.5, 0.02, 0)
+const P_GRIP = new THREE.Vector3(0.24, -0.08, 0)
+const P_FORE = new THREE.Vector3(-0.1, -0.02, 0)
+const P_BUTT = new THREE.Vector3(0.5, -0.01, 0)
+// Wrist (hand bone) relative to where the palm closes: behind/above the grip on its
+// right side, under the forend on its left side
+const W_RIGHT = new THREE.Vector3(0.06, 0.03, -0.05)
+const W_LEFT = new THREE.Vector3(0.0, -0.05, 0.06)
+
+// Viewmodel placement in camera space
+const VM_HIP = new THREE.Vector3(0.26, -0.25, -0.34)
+const VM_ADS = new THREE.Vector3(0.0, -0.2, -0.36)
+/** Viewmodel size (a 1 m rifle right at the eye fills the screen at FOV 90) */
+const VM_SCALE = 0.6
+
+const UP = new THREE.Vector3(0, 1, 0)
+const ZERO2 = new THREE.Vector2(0, 0)
+
+// scratch (no allocations per frame or per shot)
+const _f = new THREE.Vector3()
+const _fwd = new THREE.Vector3()
+const _left = new THREE.Vector3()
+const _sh = new THREE.Vector3()
+const _a = new THREE.Vector3()
+const _b = new THREE.Vector3()
+const _c = new THREE.Vector3()
+const _x = new THREE.Vector3()
+const _y = new THREE.Vector3()
+const _z = new THREE.Vector3()
+const _n = new THREE.Vector3()
+const _m = new THREE.Matrix4()
+const _m2 = new THREE.Matrix4()
+const _qLow = new THREE.Quaternion()
+const _qHigh = new THREE.Quaternion()
+const _q = new THREE.Quaternion()
+const _s = new THREE.Vector3()
+const _pole = new THREE.Vector3()
+const _target = new THREE.Vector3()
+
+/** Rifle orientation looking along f (unit), level roll */
+function rifleQuat(f: THREE.Vector3, out: THREE.Quaternion) {
+  _x.copy(f).negate()
+  _y.copy(UP).addScaledVector(f, -f.dot(UP)).normalize()
+  _z.crossVectors(_x, _y)
+  _m.makeBasis(_x, _y, _z)
+  return out.setFromRotationMatrix(_m)
+}
+
+const smooth = (k: number) => k * k * (3 - 2 * k)
+
+const _cl = new THREE.Vector3()
+const _ar = new THREE.Vector3()
+const _el = new THREE.Vector3()
+const _wr = new THREE.Vector3()
+const _qc = new THREE.Quaternion()
+const _qi = new THREE.Quaternion()
+/**
+ * When the hand target is out of the arm's reach, swing the clavicle part of the
+ * way towards it first (a shoulder rolling forward), so the hand gets there.
+ */
+function reachWithClavicle(clav: THREE.Object3D | undefined, arm: THREE.Object3D, fore: THREE.Object3D, hand: THREE.Object3D, target: THREE.Vector3) {
+  if (!clav) return
+  clav.getWorldPosition(_cl)
+  arm.getWorldPosition(_ar)
+  fore.getWorldPosition(_el)
+  hand.getWorldPosition(_wr)
+  const len = _ar.distanceTo(_el) + _el.distanceTo(_wr)
+  const over = _ar.distanceTo(target) - len * 0.97
+  if (over <= 0) return
+  _ar.sub(_cl).normalize()
+  _el.subVectors(target, _cl).normalize()
+  _qc.setFromUnitVectors(_ar, _el)
+  // at most ~60 % of the way (about 25–35°) – beyond that the hoodie tears
+  _qi.identity().slerp(_qc, Math.min(0.6, over * 3))
+  rotateWorld(clav, _qi)
+}
+
+interface WeaponDeps {
+  character: Character
+  interactions: InteractionManager
+  player: { position: THREE.Vector3; velocity: THREE.Vector3; facingYaw: number }
+}
+
+export class Weapon {
+  readonly effects = new ShotEffects(scene)
+  readonly targets = new Targets(scene)
+  ammo = MAG
+  readonly mag = MAG
+  reloading = false
+  private reloadT = 0
+  private cooldown = 0
+  private sinceShot = 99
+  private raise = 0
+  private kick = 0
+  private vmKick = 0
+  private bobT = 0
+  private ads = 0
+  private item: Interactable | null = null
+  private worldScale = 1
+  private bones: Record<string, THREE.Object3D> = {}
+  private vm = new THREE.Group()
+  private vmRifle: THREE.Object3D | null = null
+  private deps: WeaponDeps
+  private raycaster = new THREE.Raycaster()
+  private hitList: THREE.Object3D[] = []
+  private prevKeys = { fire: false, reload: false }
+  // HUD
+  private hud = document.createElement('div')
+  private hudCount = document.createElement('span')
+  private hudBar = document.createElement('div')
+  private hudHint = document.createElement('span')
+  private hudShown = false
+  private hudText = ''
+  private fireBtn: HTMLButtonElement | null = null
+  private crosshair: HTMLElement | null = null
+  private hitMarkT = 0
+
+  constructor(deps: WeaponDeps) {
+    this.deps = deps
+    this.raycaster.far = RANGE
+    // the viewmodel hangs on the camera, so the camera must be in the scene graph
+    if (!camera.parent) scene.add(camera)
+    this.vm.visible = false
+    camera.add(this.vm)
+    this.buildHud()
+  }
+
+  /** Call once the rifle model has loaded (before it is first picked up) */
+  init(item: Interactable) {
+    if (!item.model) return
+    this.item = item
+    this.worldScale = item.model.scale.x
+    // clone() deep-copies userData as JSON, and the model's userData points back at
+    // its Interactable (circular) – clone without it
+    const userData = item.model.userData
+    item.model.userData = {}
+    const clone = item.model.clone(true) // shares geometry and materials
+    item.model.userData = userData
+    clone.position.set(0, 0, 0)
+    clone.rotation.set(0, -Math.PI / 2, 0) // barrel (-X) along the camera's -Z
+    clone.scale.setScalar(this.worldScale)
+    clone.traverse((o) => { o.castShadow = false; o.receiveShadow = false })
+    this.vmRifle = clone
+    this.vm.add(clone)
+    const ch = this.deps.character.model
+    ch?.traverse((o) => { if ((o as THREE.Bone).isBone) this.bones[o.name] = o })
+  }
+
+  get holding() {
+    return !!this.item && this.deps.interactions.activeItem === this.item
+  }
+
+  private get firstPerson() {
+    return !cam.thirdPerson
+  }
+
+  /** Third person: turn him towards the crosshair while aiming or just after a shot */
+  facesCamera() {
+    return this.holding && !this.firstPerson && (isAiming() || this.sinceShot < RAISED_AFTER_SHOT)
+  }
+
+  reload() {
+    if (!this.holding || this.reloading || this.ammo === MAG) return
+    this.reloading = true
+    this.reloadT = 0
+  }
+
+  /** Fire one round. Returns true if a shot went off. */
+  shoot(): boolean {
+    if (!this.holding || !this.item?.model) return false
+    if (this.reloading || this.cooldown > 0) return false
+    if (this.ammo <= 0) { this.reload(); return false }
+    this.ammo--
+    this.cooldown = COOLDOWN
+    this.sinceShot = 0
+    this.kick = 1
+    this.vmKick = 1
+
+    const { character, player } = this.deps
+    // Third person: snap to the crosshair and shoulder the rifle at once
+    if (!this.firstPerson && character.model) {
+      player.facingYaw = cam.yaw + Math.PI
+      character.model.rotation.y = player.facingYaw
+      this.raise = 1
+      this.poseThirdPerson(0)
+    }
+
+    // Hitscan from the screen centre
+    camera.updateMatrixWorld()
+    this.raycaster.setFromCamera(ZERO2, camera)
+    const list = this.hitList
+    list.length = 0
+    this.targets.collectAlive(list)
+    for (const o of sceneObjects) list.push(o)
+    for (const it of this.deps.interactions.items) if (!it.isActive && it.model) list.push(it.model)
+    list.push(ground)
+    const hits = this.raycaster.intersectObjects(list, true)
+    const hit = hits[0]
+
+    // Muzzle in world space
+    const muzzle = _a
+    if (this.firstPerson && this.vmRifle) {
+      this.vmRifle.updateWorldMatrix(true, false)
+      muzzle.copy(P_MUZZLE).divideScalar(this.worldScale)
+      this.vmRifle.localToWorld(muzzle)
+    } else {
+      muzzle.copy(P_MUZZLE).divideScalar(this.worldScale)
+      this.item.model.updateWorldMatrix(true, false)
+      this.item.model.localToWorld(muzzle)
+    }
+    const end = _b
+    if (hit) end.copy(hit.point)
+    else end.copy(this.raycaster.ray.origin).addScaledVector(this.raycaster.ray.direction, RANGE)
+
+    this.effects.muzzle(muzzle)
+    this.effects.beam(muzzle, end)
+
+    if (hit) {
+      // surface normal in world space (fall back to facing the shooter)
+      if (hit.face) _n.copy(hit.face.normal).transformDirection(hit.object.matrixWorld)
+      else _n.copy(this.raycaster.ray.direction).negate()
+      const target = this.targets.targetOf(hit.object)
+      if (target) {
+        this.targets.shatter(target, hit.point, this.raycaster.ray.direction)
+        this.effects.impact(hit.point, _n, null)
+        this.hitMarkT = 0.18
+      } else {
+        const prop = this.deps.interactions.items.find((it) => it.model && isAncestor(it.model, hit.object))
+        const body = prop ? propFor(prop) : undefined
+        if (body) {
+          // a loose prop gets knocked along the shot
+          body.vel.addScaledVector(this.raycaster.ray.direction, 7).add(_c.set(0, 2, 0))
+          this.effects.impact(hit.point, _n, null)
+        } else {
+          this.effects.impact(hit.point, _n, hit.object)
+          flashHit(hit.object as THREE.Mesh)
+        }
+      }
+    }
+    if (this.ammo === 0) this.reload()
+    this.writeHud()
+    return true
+  }
+
+  update(dt: number) {
+    this.effects.update(dt)
+    this.targets.update(dt)
+    this.sinceShot += dt
+    if (this.cooldown > 0) this.cooldown -= dt
+
+    const fireKey = !!(keys['GamepadFire'])
+    const reloadKey = !!keys['GamepadReload'] // R is handled on keydown (src/input/keyboard.ts)
+    if (fireKey && !this.prevKeys.fire) this.shoot()
+    if (reloadKey && !this.prevKeys.reload) this.reload()
+    this.prevKeys.fire = fireKey
+    this.prevKeys.reload = reloadKey
+
+    const model = this.item?.model
+    if (!this.holding || !model) {
+      if (model && !model.visible) model.visible = true
+      this.vm.visible = false
+      this.reloading = false
+      this.raise = 0
+      this.updateHud(false, dt)
+      return
+    }
+
+    if (this.reloading) {
+      this.reloadT += dt
+      if (this.reloadT >= RELOAD) { this.reloading = false; this.ammo = MAG }
+    }
+    this.kick = Math.max(0, this.kick - dt * 9)
+    this.vmKick *= Math.exp(-dt * 12)
+
+    if (this.firstPerson) {
+      model.visible = false
+      this.vm.visible = true
+      this.poseViewmodel(dt)
+    } else {
+      model.visible = true
+      this.vm.visible = false
+      const want = isAiming() || this.sinceShot < RAISED_AFTER_SHOT ? 1 : 0
+      this.raise += (want - this.raise) * Math.min(1, dt * 14)
+      this.poseThirdPerson(dt)
+    }
+    this.updateHud(true, dt)
+  }
+
+  /** Rifle pose from the body, then both arms reach for it */
+  private poseThirdPerson(_dt: number) {
+    const ch = this.deps.character.model
+    const model = this.item?.model
+    const b = this.bones
+    if (!ch || !model || !b.RightHand || !b.RightArm || !b.LeftArm) return
+    ch.updateMatrixWorld(true)
+    const yaw = ch.rotation.y
+    _fwd.set(Math.sin(yaw), 0, Math.cos(yaw))
+    _left.set(Math.cos(yaw), 0, -Math.sin(yaw))
+    b.RightArm.getWorldPosition(_sh)
+
+    // Raised: along the crosshair's line (pitch only; he already faces it)
+    camera.updateMatrixWorld()
+    camera.getWorldDirection(_f)
+    _target.copy(camera.position).addScaledVector(_f, 40).sub(_sh)
+    const pitch = THREE.MathUtils.clamp(Math.atan2(_target.y, Math.hypot(_target.x, _target.z)), -1, 1)
+    _f.copy(_fwd).multiplyScalar(Math.cos(pitch)).setY(Math.sin(pitch))
+    rifleQuat(_f, _qHigh)
+    // Low ready: barrel down and a little across the body
+    const ly = yaw + 0.45
+    _f.set(Math.sin(ly) * Math.cos(-0.42), Math.sin(-0.42), Math.cos(ly) * Math.cos(-0.42))
+    rifleQuat(_f, _qLow)
+    const k = smooth(THREE.MathUtils.clamp(this.raise, 0, 1))
+    _q.slerpQuaternions(_qLow, _qHigh, k)
+
+    // Raised: butt in the shoulder pocket. Low: grip at the right hip.
+    _a.copy(_sh).addScaledVector(_left, 0.07).addScaledVector(_fwd, 0.05).addScaledVector(UP, -0.05)
+    _a.sub(_b.copy(P_BUTT).applyQuaternion(_q))
+    _c.copy(_sh).addScaledVector(_left, 0.14).addScaledVector(_fwd, 0.25).addScaledVector(UP, -0.36)
+    _c.sub(_b.copy(P_GRIP).applyQuaternion(_q))
+    const center = _c.lerp(_a, k)
+    // recoil: straight back along the barrel
+    center.addScaledVector(_b.set(1, 0, 0).applyQuaternion(_q), 0.07 * this.kick)
+    const foreX = THREE.MathUtils.lerp(-0.03, P_FORE.x, k)
+    // Some poses (the hold clip twists the torso) put the left shoulder out of
+    // reach of the forend: slide the rifle towards it until the hand can get there
+    if (b.LeftForeArm && b.LeftHand) {
+      const len = b.LeftArm.getWorldPosition(_a).distanceTo(b.LeftForeArm.getWorldPosition(_b)) +
+        _b.distanceTo(b.LeftHand.getWorldPosition(_x))
+      _target.copy(P_FORE).setX(foreX).add(W_LEFT).applyQuaternion(_q).add(center)
+      const over = _a.distanceTo(_target) - len * 0.92
+      if (over > 0) center.addScaledVector(_a.sub(_target).normalize(), Math.min(over, THREE.MathUtils.lerp(0.25, 0.08, k))) // shouldered: the butt stays in the pocket
+    }
+
+    // Arms: right wrist to the grip, left wrist to the forend (elbows down and out)
+    _target.copy(P_GRIP).add(W_RIGHT).applyQuaternion(_q).add(center)
+    _pole.copy(_sh).addScaledVector(_left, -0.5).addScaledVector(UP, -0.6).addScaledVector(_fwd, -0.1)
+    if (b.RightForeArm) {
+      reachWithClavicle(b.RightShoulder, b.RightArm, b.RightForeArm, b.RightHand, _target)
+      twoBoneIK(b.RightArm, b.RightForeArm, b.RightHand, _target, 1, _pole)
+    }
+    if (b.LeftForeArm && b.LeftHand) {
+      // low ready: the hand sits nearer the magazine, raised: out on the forend
+      _target.copy(P_FORE).setX(foreX).add(W_LEFT).applyQuaternion(_q).add(center)
+      reachWithClavicle(b.LeftShoulder, b.LeftArm, b.LeftForeArm, b.LeftHand, _target)
+      b.LeftArm.getWorldPosition(_pole)
+      _pole.addScaledVector(_left, 0.5).addScaledVector(UP, -0.6)
+      twoBoneIK(b.LeftArm, b.LeftForeArm, b.LeftHand, _target, 1, _pole)
+    }
+
+    // Rifle hangs on the right hand: local = inverse(hand) × wanted world pose
+    _s.setScalar(this.worldScale)
+    _m2.compose(center, _q, _s)
+    b.RightHand.updateWorldMatrix(true, false)
+    _m.copy(b.RightHand.matrixWorld).invert().multiply(_m2)
+    _m.decompose(model.position, model.quaternion, model.scale)
+  }
+
+  /** First-person viewmodel: hip or sights, bob while walking, kick, reload dip */
+  private poseViewmodel(dt: number) {
+    const { player } = this.deps
+    const speed = Math.hypot(player.velocity.x, player.velocity.z)
+    this.bobT += dt * (4 + speed * 1.6)
+    const bobAmt = Math.min(speed / 5, 1) * (1 - this.ads * 0.8)
+    this.ads += ((isAiming() ? 1 : 0) - this.ads) * Math.min(1, dt * 12)
+    const r = this.reloading ? Math.sin(Math.min(this.reloadT / RELOAD, 1) * Math.PI) : 0
+    this.vm.position.lerpVectors(VM_HIP, VM_ADS, smooth(this.ads))
+    this.vm.position.x += Math.cos(this.bobT) * 0.012 * bobAmt
+    this.vm.position.y += Math.abs(Math.sin(this.bobT)) * 0.014 * bobAmt - 0.16 * r
+    this.vm.position.z += 0.07 * this.vmKick
+    // The aim zoom narrows the FOV. Stretching the viewmodel's depth by the same
+    // factor keeps it exactly as it looks at FOV 90 (x/z per pixel stays the same),
+    // instead of a rifle that fills the screen
+    const zoom = 1 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
+    this.vm.position.z *= zoom
+    this.vm.scale.set(VM_SCALE, VM_SCALE, VM_SCALE * zoom)
+    // a slight inward yaw at the hip so the barrel points at the crosshair
+    this.vm.rotation.set(0.12 * this.vmKick - 0.6 * r, 0.03 * (1 - this.ads), 0.25 * r)
+  }
+
+  // ---------- HUD ----------
+  private buildHud() {
+    this.hud.id = 'weapon-ammo'
+    this.hud.className = 'hidden'
+    const label = document.createElement('span')
+    label.className = 'ammo-label'
+    label.textContent = 'RAIL'
+    this.hudCount.className = 'ammo-count'
+    const hint = this.hudHint
+    hint.className = 'ammo-hint'
+    hint.textContent = 'R reload'
+    this.hudBar.className = 'ammo-bar'
+    this.hud.append(label, this.hudCount, hint, this.hudBar)
+    document.body.appendChild(this.hud)
+
+    // Touch: a FIRE button in the action bar while the rifle is held
+    const bar = document.getElementById('mobile-bar')
+    if (bar) {
+      const btn = document.createElement('button')
+      btn.className = 'bar-btn hidden'
+      btn.id = 'btn-fire'
+      btn.setAttribute('aria-label', 'Fire')
+      btn.textContent = 'FIRE'
+      const fire = (e: Event) => { e.preventDefault(); e.stopPropagation(); this.shoot() }
+      btn.addEventListener('touchstart', fire)
+      btn.addEventListener('mousedown', fire)
+      btn.addEventListener('click', (e) => e.stopPropagation())
+      bar.prepend(btn)
+      this.fireBtn = btn
+    }
+  }
+
+  private writeHud() {
+    const text = this.reloading ? '–' : String(this.ammo)
+    if (text !== this.hudText) {
+      this.hudCount.textContent = text
+      this.hudHint.textContent = this.reloading ? 'Reloading' : 'R reload'
+      this.hudText = text
+    }
+    this.hud.classList.toggle('low', this.ammo <= 3)
+    this.hud.classList.toggle('reloading', this.reloading)
+  }
+
+  private updateHud(show: boolean, dt: number) {
+    if (show !== this.hudShown) {
+      this.hudShown = show
+      this.hud.classList.toggle('hidden', !show)
+      this.fireBtn?.classList.toggle('hidden', !show)
+    }
+    if (!show) return
+    this.writeHud()
+    this.hudBar.style.transform = `scaleX(${this.reloading ? Math.min(this.reloadT / RELOAD, 1) : 0})`
+    // hit marker on the crosshair
+    this.crosshair ??= document.getElementById('weapon-crosshair')
+    if (this.hitMarkT > 0) {
+      this.hitMarkT -= dt
+      this.crosshair?.classList.add('hit')
+    } else this.crosshair?.classList.remove('hit')
+  }
+}
+
+function isAncestor(root: THREE.Object3D, o: THREE.Object3D) {
+  for (let p: THREE.Object3D | null = o; p; p = p.parent) if (p === root) return true
+  return false
+}
+
+/** The old shot feedback: the hit shape blinks red */
+function flashHit(obj: THREE.Mesh) {
+  const mat = obj.material as THREE.MeshStandardMaterial
+  if (!mat || Array.isArray(mat) || !mat.emissive || obj === ground) return
+  mat.userData.origEmissive ??= mat.emissive.getHex()
+  if (mat.userData.flashTimer) clearTimeout(mat.userData.flashTimer)
+  mat.emissive.set(0xff0000)
+  mat.userData.flashTimer = setTimeout(() => mat.emissive.setHex(mat.userData.origEmissive), 200)
+}

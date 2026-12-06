@@ -19,6 +19,7 @@ import { initGamepad } from './input/gamepad'
 import { initLoop, startLoop } from './loop'
 import { switchEnvironment, envState } from './environment'
 import { registerProp, propFor } from './props'
+import { Weapon } from './weapon'
 
 // --- Player state ---
 const player = {
@@ -188,8 +189,11 @@ function throwHeld() {
   addChatMessage(`* Threw ${item.config.name}`, 'system-msg')
 }
 
+// --- Rifle: hold pose, viewmodel, shooting, shooting range ---
+const weapon = new Weapon({ character, interactions, player })
+
 // --- Wire up modules (keydown order matters: keyboard → emote panel → chat → menu) ---
-initKeyboard({ player, character, interactions, interactionAnims, handleInteraction, throwHeld })
+initKeyboard({ player, character, interactions, interactionAnims, handleInteraction, throwHeld, shoot: () => weapon.shoot(), reload: () => weapon.reload() })
 initTouch()
 initGamepad()
 initEmotePanel({ triggerEmote })
@@ -233,6 +237,9 @@ character.load(scene, {
     }
   }
 
+  const rifle = interactableItems.find((it) => it.config.type === 'hold' && !it.config.carry)
+  if (rifle) weapon.init(rifle)
+
   // Log bone names for debugging attachments
   if (character.model) {
     const bones: string[] = []
@@ -251,11 +258,11 @@ character.load(scene, {
 
 // --- Test hook (?test=1): read-only access for the screenshot/QA scripts ---
 if (new URLSearchParams(location.search).has('test')) {
-  ;(window as unknown as { __game: unknown }).__game = { THREE, scene, camera, player, character, interactions, interactionState, handleInteraction, throwHeld, cam, keys, props, toggleFpsMode }
+  ;(window as unknown as { __game: unknown }).__game = { THREE, scene, camera, player, character, interactions, interactionState, handleInteraction, throwHeld, cam, keys, props, toggleFpsMode, weapon }
 }
 
 // --- Start the game loop ---
-initLoop({ player, character, interactions, state: interactionState, env: envState })
+initLoop({ player, character, interactions, state: interactionState, env: envState, weapon })
 startLoop()
 
 // --- Resize ---

@@ -60,6 +60,8 @@ export class ShotEffects {
   private nextBeam = 0
   private flash: THREE.Sprite
   private flashT = 1
+  private flashSize = 0.55
+  private flashLight = 25
   private light: THREE.PointLight
   private sparks: THREE.Points
   private sparkPos: Float32Array
@@ -144,7 +146,9 @@ export class ShotEffects {
   }
 
   /** Muzzle flash: a short bright glow and a blink of light */
-  muzzle(at: THREE.Vector3) {
+  muzzle(at: THREE.Vector3, size = 0.55, light = 25) {
+    this.flashSize = size
+    this.flashLight = light
     this.flash.position.copy(at)
     this.flash.material.rotation = Math.random() * Math.PI
     this.flash.visible = true
@@ -214,10 +218,10 @@ export class ShotEffects {
       const k = this.flashT / FLASH_LIFE
       if (k >= 1) { this.flash.visible = false; this.light.intensity = 0 }
       else {
-        const s = 0.55 * (1 - 0.4 * k)
+        const s = this.flashSize * (1 - 0.4 * k)
         this.flash.scale.set(s, s, s)
         this.flash.material.opacity = 1 - k
-        this.light.intensity = 25 * (1 - k)
+        this.light.intensity = this.flashLight * (1 - k)
       }
     }
 

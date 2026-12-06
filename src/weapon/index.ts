@@ -242,7 +242,8 @@ export class Weapon {
     if (hit) end.copy(hit.point)
     else end.copy(this.raycaster.ray.origin).addScaledVector(this.raycaster.ray.direction, RANGE)
 
-    this.effects.muzzle(muzzle)
+    // in FPS the muzzle is a hand's length from the eye: a world-sized flash would fill the screen
+    this.effects.muzzle(muzzle, this.firstPerson ? 0.08 : 0.55, this.firstPerson ? 1.2 : 25)
     this.effects.beam(muzzle, end)
 
     if (hit) {

@@ -1,0 +1,178 @@
+import * as THREE from 'three'
+import { camera, collidables } from '../scene'
+import type { Interactable } from '../interactable'
+import { cam, isFpsMode } from '../input/keyboard'
+
+/**
+ * Camera rig on top of the WoW orbit (src/input/keyboard.ts `cam`): the orbit
+ * (drag, scroll 1.5–30 m, V front view, Tab/F modes) is unchanged; what is added:
+ *  - over-the-shoulder offset to the right at near/mid range (and always while the
+ *    rifle is held), fading into the plain orbit as you zoom out past ~6 m;
+ *  - spring arm: the camera is pulled in when something is between it and him,
+ *    and eases back out;
+ *  - ADS: FOV and arm length zoom in smoothly; sprint/slide FOV kick;
+ *  - mounted: further back and up; in first person a higher eye with a gentle bob;
+ *  - third ↔ first person blends over ~0.2 s (position, look, FOV, near plane).
+ */
+
+const TPS_FOV = 60
+const FPS_FOV = 90
+const TPS_ADS_FOV = 42
+const FPS_ADS_FOV = 30
+const SHOULDER = 0.55
+/** Orbit distances over which the shoulder offset fades into the plain orbit */
+const SHOULDER_NEAR = 6
+const SHOULDER_FAR = 12
+/** The arm keeps this far from what it hits */
+const PROBE = 0.2
+const BLEND_TIME = 0.18
+
+const smoothstep = (a: number, b: number, x: number) => {
+  const t = Math.min(1, Math.max(0, (x - a) / (b - a)))
+  return t * t * (3 - 2 * t)
+}
+const approach = (v: number, target: number, rate: number, dt: number) => v + (target - v) * Math.min(1, rate * dt)
+
+export interface RigInput {
+  feet: THREE.Vector3
+  /** Eye height above the feet (stance: 1.7 / 0.9 / 0.4; on the mount higher) */
+  eyeHeight: number
+  altYaw: number
+  holdingRifle: boolean
+  aiming: boolean
+  sprinting: boolean
+  sliding: boolean
+  mounted: boolean
+  /** Mount gait bob for first person (m) */
+  bob: number
+  speed: number
+}
+
+export const rig = {
+  /** 0 = third person, 1 = first person (eased) */
+  fp: 0,
+  ads: 0,
+  sprint: 0,
+  slide: 0,
+  mount: 0,
+  shoulder: 0,
+  pivotH: 1.7,
+  /** Current spring-arm length and the length it is allowed (after collisions) */
+  arm: 5,
+  armMax: 5,
+  armBlocked: false,
+}
+
+const UP = new THREE.Vector3(0, 1, 0)
+const _right = new THREE.Vector3()
+const _look = new THREE.Vector3()
+const _offset = new THREE.Vector3()
+const _dir = new THREE.Vector3()
+const _tpPos = new THREE.Vector3()
+const _fpPos = new THREE.Vector3()
+const _fpDir = new THREE.Vector3()
+const _tpQ = new THREE.Quaternion()
+const _fpQ = new THREE.Quaternion()
+const _m = new THREE.Matrix4()
+const _ray = new THREE.Ray()
+const _box = new THREE.Box3()
+const _hit = new THREE.Vector3()
+
+/** Distance along the arm to the first collision box (or `max`) */
+function castArm(origin: THREE.Vector3, dir: THREE.Vector3, max: number) {
+  _ray.origin.copy(origin)
+  _ray.direction.copy(dir)
+  let best = max
+  for (const c of collidables) {
+    const it = c.obj.userData.skipWhenActive as Interactable | undefined
+    if (it && it.isActive) continue
+    _box.copy(c.box).expandByScalar(PROBE)
+    if (_box.containsPoint(origin)) continue // he is right next to it: not in the way
+    if (!_ray.intersectBox(_box, _hit)) continue
+    const d = _hit.distanceTo(origin)
+    if (d < best) best = d
+  }
+  return best
+}
+
+let lastNear = 0.1
+
+export function updateCamera(dt: number, p: RigInput) {
+  const firstPerson = !cam.thirdPerson
+  rig.fp = THREE.MathUtils.clamp(rig.fp + (firstPerson ? dt : -dt) / BLEND_TIME, 0, 1)
+  const fp = rig.fp * rig.fp * (3 - 2 * rig.fp)
+  rig.ads = approach(rig.ads, p.aiming ? 1 : 0, 12, dt)
+  rig.sprint = approach(rig.sprint, p.sprinting && p.speed > 9 ? 1 : 0, 6, dt)
+  rig.slide = approach(rig.slide, p.sliding ? 1 : 0, 10, dt)
+  rig.mount = approach(rig.mount, p.mounted ? 1 : 0, 4, dt)
+
+  // --- FOV (one write per change)
+  const base = THREE.MathUtils.lerp(TPS_FOV, FPS_FOV, fp)
+  const ads = THREE.MathUtils.lerp(TPS_ADS_FOV, FPS_ADS_FOV, fp)
+  const fov = THREE.MathUtils.lerp(base, ads, rig.ads) + rig.sprint * 8 * (1 - rig.ads) + rig.slide * 6 +
+    rig.mount * Math.min(1, p.speed / 20) * 6
+  const near = fp > 0.5 ? 0.05 : 0.1
+  if (Math.abs(camera.fov - fov) > 0.01 || near !== lastNear) {
+    camera.fov = fov
+    camera.near = near
+    lastNear = near
+    camera.updateProjectionMatrix()
+  }
+
+  // --- third person
+  cam.currentDistance += (cam.distance - cam.currentDistance) * 5 * dt
+  rig.pivotH = approach(rig.pivotH, p.eyeHeight, 10, dt)
+  const sign = cam.frontView ? -1 : 1
+  const yaw = cam.yaw + p.altYaw
+  _right.set(Math.cos(cam.yaw), 0, -Math.sin(cam.yaw))
+  // shoulder: near/mid range, or the rifle in hand; never in front view
+  const near01 = 1 - smoothstep(SHOULDER_NEAR, SHOULDER_FAR, cam.currentDistance)
+  const wantShoulder = cam.frontView ? 0 : Math.max(near01, p.holdingRifle ? 1 : 0)
+  rig.shoulder = approach(rig.shoulder, wantShoulder, 6, dt)
+  const sh = rig.shoulder
+  const dist = cam.currentDistance * THREE.MathUtils.lerp(1, 0.6, rig.ads) + rig.mount * 2.4
+  _offset.set(
+    sign * Math.sin(yaw) * Math.cos(cam.pitch) * dist,
+    Math.sin(cam.pitch) * dist + rig.pivotH * (0.5 - 0.4 * sh) + rig.mount * 0.5,
+    sign * Math.cos(yaw) * Math.cos(cam.pitch) * dist,
+  )
+  _look.copy(p.feet)
+  _look.y += rig.pivotH + 0.15 * sh
+  _look.addScaledVector(_right, (SHOULDER + 0.07 * rig.ads) * sh)
+  // spring arm: shorten when something is in the way, ease back out
+  const len = _offset.length()
+  _dir.copy(_offset).divideScalar(Math.max(len, 1e-6))
+  const free = Math.max(0.3, castArm(_look, _dir, len) - PROBE * 0.5)
+  rig.armMax = Math.min(len, free)
+  rig.armBlocked = free < len - 0.01
+  if (rig.armMax < rig.arm) rig.arm = rig.armMax
+  else rig.arm = approach(rig.arm, rig.armMax, 5, dt)
+  _tpPos.copy(_look).addScaledVector(_dir, rig.arm)
+  _tpPos.y = Math.max(0.3, _tpPos.y)
+
+  // --- first person (eye, gentle gait bob on the mount)
+  const fpsYaw = yaw
+  _fpPos.copy(p.feet)
+  _fpPos.y += p.eyeHeight + p.bob
+  _fpPos.x += -Math.sin(fpsYaw) * 0.15
+  _fpPos.z += -Math.cos(fpsYaw) * 0.15
+  _fpDir.set(-Math.sin(fpsYaw) * Math.cos(cam.pitch), Math.sin(cam.pitch), -Math.cos(fpsYaw) * Math.cos(cam.pitch))
+
+  if (fp >= 0.999) {
+    camera.position.copy(_fpPos)
+    camera.lookAt(_hit.copy(_fpPos).add(_fpDir))
+  } else if (fp <= 0.001) {
+    camera.position.copy(_tpPos)
+    camera.lookAt(_look)
+  } else {
+    // in between: slide the position and turn the view
+    _m.lookAt(_tpPos, _look, UP)
+    _tpQ.setFromRotationMatrix(_m)
+    _m.lookAt(_fpPos, _hit.copy(_fpPos).add(_fpDir), UP)
+    _fpQ.setFromRotationMatrix(_m)
+    camera.position.lerpVectors(_tpPos, _fpPos, fp)
+    camera.quaternion.slerpQuaternions(_tpQ, _fpQ, fp)
+  }
+  // hide his body only once the camera is (nearly) inside his head
+  return isFpsMode() && rig.fp > 0.5
+}

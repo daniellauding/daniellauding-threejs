@@ -1,7 +1,7 @@
 import { addChatMessage, handleChatCommand, showSpeechBubble } from '../ui/chat'
 import { emotePanel } from '../ui/emotePanel'
 import { toggleMenu, isMenuOpen, menuEl } from '../ui/menu'
-import { keys, cam, cycleCameraMode } from './keyboard'
+import { keys, cam, cycleCameraMode, actionHooks, holdingRifle, setAim, isAiming } from './keyboard'
 import { joystick } from './touch'
 
 // --- Gamepad support ---
@@ -20,6 +20,8 @@ const QUICK_CHATS = [
   '/dance', '/backflip', '/box', '/sleep', '/spin',
 ]
 let quickChatOpen = false
+/** LT is held as aim-down-sights (only while the rifle is in hand) */
+let ltAiming = false
 let quickChatIndex = 0
 
 export function initGamepad() {
@@ -39,6 +41,8 @@ export function initGamepad() {
     keys['GamepadA'] = false
     keys['GamepadFire'] = false
     keys['GamepadReload'] = false
+    keys['GamepadFireTrigger'] = false
+    if (ltAiming) { ltAiming = false; void setAim(false) }
     addChatMessage('* Gamepad disconnected', 'system-msg')
   })
 
@@ -85,6 +89,7 @@ export function pollGamepad() {
     keys['GamepadSprint'] = false
     keys['GamepadFire'] = false
     keys['GamepadReload'] = false
+    keys['GamepadFireTrigger'] = false
   }
 
   if (isMenuOpen()) {
@@ -165,10 +170,23 @@ export function pollGamepad() {
     // Bumpers = rifle: RB fires, LB reloads (read by the weapon, only while it is held)
     keys['GamepadFire'] = gp.buttons[5]?.pressed || false
     keys['GamepadReload'] = gp.buttons[4]?.pressed || false
+
+    // R3 = crouch toggle (slide while sprinting), D-down = mount
+    if (pressed(11)) actionHooks.crouch()
+    if (pressed(13)) actionHooks.mount()
   }
 
-  // Triggers = sprint (gamepad tracks separately)
-  keys['GamepadSprint'] = gp.buttons[6]?.pressed || gp.buttons[7]?.pressed || false
+  // Rifle in hand: LT = aim down sights, RT = fire (as in shooters). Otherwise the
+  // triggers sprint, as before. L3 sprints either way.
+  const lt = gp.buttons[6]?.pressed || false
+  const rt = gp.buttons[7]?.pressed || false
+  const rifle = holdingRifle()
+  const inUi = isMenuOpen() || quickChatOpen || !emotePanel.classList.contains('hidden')
+  const wantAim = rifle && lt && !inUi
+  if (wantAim && !ltAiming) { ltAiming = true; void setAim(true) }
+  else if (!wantAim && ltAiming) { ltAiming = false; if (isAiming()) void setAim(false) }
+  keys['GamepadFireTrigger'] = rifle && rt && !inUi
+  keys['GamepadSprint'] = (gp.buttons[10]?.pressed || false) || (!rifle && (lt || rt))
 }
 
 // --- Quick chat UI (for gamepad) ---

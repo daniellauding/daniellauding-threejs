@@ -536,6 +536,84 @@ body {
   display: none;
 }
 
+/* --- Third person: stamina + cast bar (same glass panel as the ammo counter) --- */
+#tps-stamina,
+#tps-cast {
+  position: fixed;
+  z-index: 20;
+  color: white;
+  background: rgba(0, 0, 0, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 8px;
+  backdrop-filter: blur(8px);
+  pointer-events: none;
+  transition: opacity 0.2s;
+}
+#tps-stamina {
+  right: 20px;
+  bottom: 20px;
+  width: 150px;
+  padding: 6px 12px 8px;
+}
+/* stacked above the ammo panel while the rifle is held */
+#weapon-ammo:not(.hidden) ~ #tps-stamina {
+  bottom: 74px;
+}
+#tps-stamina.hidden,
+#tps-cast.hidden {
+  opacity: 0;
+}
+.tps-label,
+.tps-time {
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+  color: rgba(255, 255, 255, 0.6);
+}
+.tps-time {
+  font-variant-numeric: tabular-nums;
+}
+.tps-track {
+  height: 4px;
+  margin-top: 5px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.15);
+  overflow: hidden;
+}
+.tps-fill {
+  height: 100%;
+  background: #6bc4ff;
+  transform: scaleX(1);
+  transform-origin: left;
+}
+#tps-stamina.low .tps-fill {
+  background: #ff6b6b;
+}
+#tps-cast {
+  left: 50%;
+  bottom: 22%;
+  width: 240px;
+  margin-left: -120px;
+  padding: 7px 14px 9px;
+}
+#tps-cast .tps-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+#tps-cast .tps-label {
+  color: white;
+}
+#tps-cast .tps-fill {
+  background: #ffcc88;
+}
+#tps-cast.failed {
+  border-color: rgba(255, 107, 107, 0.7);
+}
+#tps-cast.failed .tps-label {
+  color: #ff6b6b;
+}
+
 #interact-prompt {
   position: fixed;
   bottom: 50%;
@@ -580,6 +658,29 @@ body {
   }
   #weapon-ammo .ammo-hint {
     display: none;
+  }
+
+  #tps-stamina {
+    right: 12px;
+    bottom: 76px;
+    width: 130px;
+  }
+  #weapon-ammo:not(.hidden) ~ #tps-stamina {
+    bottom: 126px;
+  }
+  #tps-cast {
+    bottom: 40%;
+  }
+}
+
+/* Phone width: one more button (MOUNT) in the action bar – a little narrower so the
+   row (with FIRE while the rifle is held) still fits without a second row */
+@media (max-width: 430px) {
+  .bar-btn {
+    width: 44px;
+  }
+  #mobile-bar {
+    gap: 6px;
   }
 }
 

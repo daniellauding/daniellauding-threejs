@@ -23,8 +23,8 @@ import { Targets } from './targets'
 const MAG = 10
 const COOLDOWN = 0.45
 const RELOAD = 1.2
-/** How long the rifle stays shouldered after a shot */
-const RAISED_AFTER_SHOT = 0.9
+/** How long the rifle stays shouldered (and he keeps facing the crosshair) after a shot */
+const RAISED_AFTER_SHOT = 1.0
 const RANGE = 120
 
 // Points on the rifle in metres (rifle 1 m long; X towards the butt, Y up, Z its left side)
@@ -134,6 +134,23 @@ export class Weapon {
   private raycaster = new THREE.Raycaster()
   private hitList: THREE.Object3D[] = []
   private prevKeys = { fire: false, reload: false }
+  /**
+   * Third-person movement layer (src/tps): may refuse a shot (sprinting, mounted)
+   * and act on the press instead. Returns false to block the shot.
+   */
+  gate: (() => boolean) | null = null
+  /** World point under the crosshair (src/tps/aim.ts); the raised rifle points at it */
+  aimPoint: THREE.Vector3 | null = null
+  /** Rifle put away (on the mount): not drawn, no pose, no shots */
+  holstered = false
+  /** 0 → 1: sprinting, the rifle is carried low across the body */
+  sprintPose = 0
+  /** Seconds since the last shot */
+  get sinceLastShot() { return this.sinceShot }
+  /** How far the rifle is raised to the shoulder, 0..1 */
+  get raiseAmount() { return this.raise }
+  /** Aiming down sights with the rifle in hand */
+  get aiming() { return this.holding && isAiming() }
   // HUD
   private hud = document.createElement('div')
   private hudCount = document.createElement('span')
@@ -198,6 +215,8 @@ export class Weapon {
   /** Fire one round. Returns true if a shot went off. */
   shoot(): boolean {
     if (!this.holding || !this.item?.model) return false
+    if (this.gate && !this.gate()) return false
+    if (this.holstered) return false
     if (this.reloading || this.cooldown > 0) return false
     if (this.ammo <= 0) { this.reload(); return false }
     this.ammo--
@@ -279,7 +298,7 @@ export class Weapon {
     this.sinceShot += dt
     if (this.cooldown > 0) this.cooldown -= dt
 
-    const fireKey = !!(keys['GamepadFire'])
+    const fireKey = !!(keys['GamepadFire'] || keys['GamepadFireTrigger'])
     const reloadKey = !!keys['GamepadReload'] // R is handled on keydown (src/input/keyboard.ts)
     if (fireKey && !this.prevKeys.fire) this.shoot()
     if (reloadKey && !this.prevKeys.reload) this.reload()
@@ -303,7 +322,12 @@ export class Weapon {
     this.kick = Math.max(0, this.kick - dt * 9)
     this.vmKick *= Math.exp(-dt * 12)
 
-    if (this.firstPerson) {
+    if (this.holstered) {
+      // on the mount: put away (the HUD stays so the ammo is still readable)
+      model.visible = false
+      this.vm.visible = false
+      this.raise = 0
+    } else if (this.firstPerson) {
       model.visible = false
       this.vm.visible = true
       this.poseViewmodel(dt)
@@ -329,16 +353,22 @@ export class Weapon {
     _left.set(Math.cos(yaw), 0, -Math.sin(yaw))
     b.RightArm.getWorldPosition(_sh)
 
-    // Raised: along the crosshair's line (pitch only; he already faces it)
-    camera.updateMatrixWorld()
-    camera.getWorldDirection(_f)
-    _target.copy(camera.position).addScaledVector(_f, 40).sub(_sh)
+    // Raised: towards the world point under the crosshair (pitch only; he already
+    // faces it), so the barrel lines up with where the centre-screen shot lands
+    if (this.aimPoint) _target.copy(this.aimPoint).sub(_sh)
+    else {
+      camera.updateMatrixWorld()
+      camera.getWorldDirection(_f)
+      _target.copy(camera.position).addScaledVector(_f, 40).sub(_sh)
+    }
     const pitch = THREE.MathUtils.clamp(Math.atan2(_target.y, Math.hypot(_target.x, _target.z)), -1, 1)
     _f.copy(_fwd).multiplyScalar(Math.cos(pitch)).setY(Math.sin(pitch))
     rifleQuat(_f, _qHigh)
-    // Low ready: barrel down and a little across the body
-    const ly = yaw + 0.45
-    _f.set(Math.sin(ly) * Math.cos(-0.42), Math.sin(-0.42), Math.cos(ly) * Math.cos(-0.42))
+    // Low ready: barrel down and a little across the body (sprinting: lower, more across)
+    const sp = this.sprintPose
+    const ly = yaw + 0.45 + 0.55 * sp
+    const lp = -0.42 - 0.38 * sp
+    _f.set(Math.sin(ly) * Math.cos(lp), Math.sin(lp), Math.cos(ly) * Math.cos(lp))
     rifleQuat(_f, _qLow)
     const k = smooth(THREE.MathUtils.clamp(this.raise, 0, 1))
     _q.slerpQuaternions(_qLow, _qHigh, k)
@@ -346,7 +376,7 @@ export class Weapon {
     // Raised: butt in the shoulder pocket. Low: grip at the right hip.
     _a.copy(_sh).addScaledVector(_left, 0.07).addScaledVector(_fwd, 0.05).addScaledVector(UP, -0.05)
     _a.sub(_b.copy(P_BUTT).applyQuaternion(_q))
-    _c.copy(_sh).addScaledVector(_left, 0.14).addScaledVector(_fwd, 0.25).addScaledVector(UP, -0.36)
+    _c.copy(_sh).addScaledVector(_left, 0.14 + 0.1 * sp).addScaledVector(_fwd, 0.25).addScaledVector(UP, -0.36 + 0.08 * sp)
     _c.sub(_b.copy(P_GRIP).applyQuaternion(_q))
     const center = _c.lerp(_a, k)
     // recoil: straight back along the barrel
@@ -404,8 +434,12 @@ export class Weapon {
     const zoom = 1 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2))
     this.vm.position.z *= zoom
     this.vm.scale.set(VM_SCALE, VM_SCALE, VM_SCALE * zoom)
+    // sprinting: the rifle dips and turns inward, out of the way
+    const sp = this.sprintPose * (1 - this.ads)
+    this.vm.position.x -= 0.06 * sp
+    this.vm.position.y -= 0.07 * sp
     // a slight inward yaw at the hip so the barrel points at the crosshair
-    this.vm.rotation.set(0.12 * this.vmKick - 0.6 * r, 0.03 * (1 - this.ads), 0.25 * r)
+    this.vm.rotation.set(0.12 * this.vmKick - 0.6 * r - 0.45 * sp, 0.03 * (1 - this.ads) + 0.6 * sp, 0.25 * r + 0.2 * sp)
   }
 
   // ---------- HUD ----------

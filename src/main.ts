@@ -20,6 +20,7 @@ import { initLoop, startLoop } from './loop'
 import { switchEnvironment, envState } from './environment'
 import { registerProp, propFor } from './props'
 import { Weapon } from './weapon'
+import { initTps, tpsApi } from './tps'
 
 // --- Player state ---
 const player = {
@@ -200,6 +201,8 @@ initGamepad()
 initEmotePanel({ triggerEmote })
 initChat({ character, player, triggerEmote, toggleFpsMode })
 initMenu({ switchEnvironment })
+// Third-person layer: sprint/slide/mantle, mount, camera rig (after the weapon: it gates shots)
+initTps({ player, character, interactions, state: interactionState, weapon, say: (m) => addChatMessage(m, 'system-msg') })
 
 // --- Load character + interactables ---
 const loadingEl = document.createElement('div')
@@ -259,7 +262,7 @@ character.load(scene, {
 
 // --- Test hook (?test=1): read-only access for the screenshot/QA scripts ---
 if (new URLSearchParams(location.search).has('test')) {
-  ;(window as unknown as { __game: unknown }).__game = { THREE, scene, camera, player, character, interactions, interactionState, handleInteraction, throwHeld, cam, keys, props, toggleFpsMode, weapon }
+  ;(window as unknown as { __game: unknown }).__game = { THREE, scene, camera, player, character, interactions, interactionState, handleInteraction, throwHeld, cam, keys, props, toggleFpsMode, weapon, tps: tpsApi }
 }
 
 // --- Start the game loop ---

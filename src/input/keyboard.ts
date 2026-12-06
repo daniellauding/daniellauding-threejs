@@ -19,6 +19,13 @@ export const cam = {
 
 // --- Input ---
 export const keys: Record<string, boolean> = {}
+/** Set on a Ctrl press (read and cleared by src/tps: a crouch press while sprinting slides) */
+let crouchKeyDown = false
+export function takeCrouchPress(): boolean {
+  const v = crouchKeyDown
+  crouchKeyDown = false
+  return v
+}
 let classicMode = false // false = free camera, true = mouse steers character
 let fpsMode = false     // F = toggle first-person FPS mode (FOV 90, locked behind)
 let isRightMouseDown = false
@@ -50,12 +57,57 @@ export function getAltYawOffset(): number {
   return altYawOffset
 }
 
-// Reset aim state (e.g. when the held weapon is dropped)
+// Reset aim state (e.g. when the held weapon is dropped). The FOV eases back in the camera rig (src/tps/camera.ts)
 export function cancelAim() {
   if (!aiming) return
   aiming = false
-  camera.fov = fpsMode ? 90 : 60
-  camera.updateProjectionMatrix()
+}
+
+/**
+ * Actions owned by the third-person movement layer (src/tps). Keys and buttons
+ * call these; src/tps fills them in at start-up.
+ */
+export const actionHooks = {
+  /** C (toggle) / gamepad R3: crouch, or slide when sprinting */
+  crouch: () => {},
+  /** X / gamepad D-down / MOUNT button: summon or dismiss the mount */
+  mount: () => {},
+  /** May the rifle be raised now? (not on the mount) */
+  canAim: () => true,
+}
+
+let aimDeps: { character: Character; interactions: InteractionManager; interactionAnims: Record<string, AnimationDef> } | null = null
+
+/** The rifle (not a carried prop) is in his hands */
+export function holdingRifle(): boolean {
+  const it = aimDeps?.interactions.activeItem
+  return !!it && it.config.type === 'hold' && !it.config.carry
+}
+
+/**
+ * Aim down sights on/off (right mouse, gamepad LT). The zoom (FOV + camera
+ * distance) eases in the camera rig; here the rifle-aim pose goes on the upper body.
+ */
+export async function setAim(on: boolean) {
+  if (!aimDeps) return
+  const { character, interactions, interactionAnims } = aimDeps
+  if (on) {
+    if (aiming || !holdingRifle() || !actionHooks.canAim()) return
+    aiming = true
+    // Aim pose on the upper body, legs keep walking (re-check state after await: rapid release or drop may have happened)
+    await character.loadEmote(interactionAnims.rifleAim)
+    if (aiming && interactions.activeItem?.config.type === 'hold') {
+      void character.setUpperBody(interactionAnims.rifleAim)
+    }
+  } else {
+    if (!aiming) return
+    aiming = false
+    // Back to the hold pose (re-check state after await: re-aim or drop may have happened)
+    await character.loadEmote(interactionAnims.rifleHold)
+    if (!aiming && interactions.activeItem?.config.type === 'hold') {
+      void character.setUpperBody(interactionAnims.rifleHold)
+    }
+  }
 }
 
 export function toggleFpsMode() {
@@ -162,7 +214,8 @@ function clampThirdPersonPitch() {
 }
 
 export function initKeyboard(deps: KeyboardDeps) {
-  const { player, character, interactions, interactionAnims, handleInteraction, throwHeld, shoot, reload } = deps
+  const { player, interactions, interactionAnims, handleInteraction, throwHeld, shoot, reload } = deps
+  aimDeps = { character: deps.character, interactions, interactionAnims }
 
   document.addEventListener('keydown', (e) => {
     if (isChatActive()) return
@@ -174,6 +227,10 @@ export function initKeyboard(deps: KeyboardDeps) {
       handleInteraction()
     }
     if (e.code === 'KeyR' && !e.repeat) reload()
+    // C = crouch toggle (slide while sprinting), X = mount (Ctrl still crouches while held)
+    if (e.code === 'KeyC' && !e.repeat) actionHooks.crouch()
+    if ((e.code === 'ControlLeft' || e.code === 'ControlRight') && !e.repeat) crouchKeyDown = true
+    if (e.code === 'KeyX' && !e.repeat) actionHooks.mount()
     // Tab = cycle: Free → Classic → FPS → Free
     if (e.code === 'Tab') {
       e.preventDefault()
@@ -317,29 +374,11 @@ export function initKeyboard(deps: KeyboardDeps) {
     }
   })
 
-  // Right-click while holding weapon = aim/zoom
-  canvas.addEventListener('mousedown', async (e) => {
-    if (e.button === 2 && holdingWeapon()) {
-      aiming = true
-      camera.fov = 30
-      camera.updateProjectionMatrix()
-      // Aim pose on the upper body, legs keep walking (re-check state after await: rapid release or drop may have happened)
-      await character.loadEmote(interactionAnims.rifleAim)
-      if (aiming && interactions.activeItem?.config.type === 'hold') {
-        void character.setUpperBody(interactionAnims.rifleAim)
-      }
-    }
+  // Right-click while holding weapon = aim/zoom (see setAim)
+  canvas.addEventListener('mousedown', (e) => {
+    if (e.button === 2 && holdingWeapon()) void setAim(true)
   })
-  canvas.addEventListener('mouseup', async (e) => {
-    if (e.button === 2 && aiming) {
-      aiming = false
-      camera.fov = fpsMode ? 90 : 60
-      camera.updateProjectionMatrix()
-      // Back to the hold pose (re-check state after await: re-aim or drop may have happened)
-      await character.loadEmote(interactionAnims.rifleHold)
-      if (!aiming && interactions.activeItem?.config.type === 'hold') {
-        void character.setUpperBody(interactionAnims.rifleHold)
-      }
-    }
+  canvas.addEventListener('mouseup', (e) => {
+    if (e.button === 2 && aiming) void setAim(false)
   })
 }

@@ -1,8 +1,10 @@
 import * as THREE from 'three'
 import type { MapDef, Piece, Dir, XZ, Rect, Team, PickupSpot } from '../maps/format'
+import { MAP_MAX_SIZE, mapMaxWidth } from '../maps/format'
 import { Kit, buildPiece, DIR_DEG } from '../maps/kit'
 import { PALETTE } from '../maps/palette'
 import { mirrorPiece as mirrorPieceZ } from '../maps/data/mirror'
+import { UNDERGROUND_DEPTH } from '../maps/shared.ts'
 
 /**
  * The editor's view of a map: every thing you can select is a Ref into one of
@@ -306,4 +308,54 @@ function normalised(it: Item | undefined) {
   if (typeof o.rot === 'number') o.rot = norm360(o.rot as number) % 180
   if (Array.isArray(o.at)) o.at = (o.at as number[]).map((v) => round(Math.abs(v) < 1e-6 ? 0 : v))
   return o
+}
+
+// ---------------------------------------------------------------- levels (format v2: `underground`)
+
+/**
+ * The editor's levels: 0 is the ground (and everything built up from it), −1 is below
+ * ground. The format has no level field: a thing is below ground when its base `y` is
+ * at least half the underground's depth down (stairs and pickups in a well say
+ * `y: -depth`). Water by its top, kill volumes by their top; zones are on every level.
+ * A `level` number on an item (hand-written) still wins.
+ */
+export const BELOW = -1
+
+/** The map's underground depth, or null without one */
+export function depthOf(def: MapDef): number | null {
+  return def.underground ? (def.underground.depth ?? UNDERGROUND_DEPTH) : null
+}
+
+/** Which level an item is on (null: every level) */
+export function levelOf(def: MapDef, kind: Kind, it: Item): number | null {
+  const own = (it as { level?: unknown }).level
+  if (typeof own === 'number') return own
+  if (kind === 'zone') return null
+  const y = kind === 'water' ? (it as Water).top : kind === 'kill' ? (it as KillVol).y1 : ((it as Piece).y ?? 0)
+  const depth = depthOf(def) ?? UNDERGROUND_DEPTH
+  return y <= -depth / 2 ? BELOW : 0
+}
+
+/** The levels a map has (empty: just the ground, no selector) */
+export function levelsOf(def: MapDef): number[] {
+  const out = new Set<number>()
+  if (def.underground) { out.add(0); out.add(BELOW) }
+  for (const kind of KINDS) for (const it of list(def, kind)) { const l = levelOf(def, kind, it); if (l !== null && l !== 0) out.add(l) }
+  if (out.size) out.add(0)
+  return [...out].sort((a, b) => b - a)
+}
+
+/** Put a newly placed item on a level: below ground it stands on the underground floor */
+export function putOnLevel(def: MapDef, kind: Kind, it: Item, level: number) {
+  if (level !== BELOW) return
+  const depth = depthOf(def) ?? UNDERGROUND_DEPTH
+  if (kind === 'water') { const w = it as Water; w.top -= depth; if (w.bottom !== undefined) w.bottom -= depth }
+  else if (kind === 'kill') { const k = it as KillVol; k.y0 -= depth; k.y1 -= depth }
+  else if (kind === 'piece' || kind === 'spawn' || kind === 'pickup') (it as Piece).y = -depth + ((it as Piece).y ?? 0)
+}
+
+/** A map size the format allows: depth (z) first, then the width the world allows at that depth */
+export function clampSize(w: number, d: number, min = 4): [number, number] {
+  const dd = Math.min(MAP_MAX_SIZE[1], Math.max(min, d))
+  return [Math.min(mapMaxWidth(dd), Math.max(min, w)), dd]
 }

@@ -5,7 +5,7 @@ import { ui, shown } from './state'
 import { tileChar } from './catalogue'
 import { changeOf } from './diff'
 import {
-  KINDS, list, get, center, setCenter, shapeOf, shapeToMap, shapeContains, sameRef, pieceAngle,
+  KINDS, list, get, center, setCenter, shapeOf, shapeToMap, shapeContains, sameRef, pieceAngle, levelOf, putOnLevel, depthOf, BELOW,
   type Ref, type Kind, type Shape, type Item,
 } from './model'
 
@@ -118,7 +118,7 @@ export class TopView {
     if (r.kind === 'piece' && !ui.layers.pieces) return false
     if ((r.kind === 'spawn' || r.kind === 'pickup' || r.kind === 'horse') && !ui.layers.markers) return false
     if (r.kind === 'zone' && !ui.layers.zones) return false
-    return inLevel(get(def, r))
+    return inLevel(def, r)
   }
 
   hitTest(p: XZ): Ref | null {
@@ -188,8 +188,8 @@ export class TopView {
       let ref: Ref | null = null
       this.doc.commit((d) => {
         const l = list(d, entry.kind, true)
-        const item = entry.make(at) as Item & { level?: number }
-        if (ui.level !== null) item.level = ui.level
+        const item = entry.make(at) as Item
+        if (ui.level !== null) putOnLevel(d, entry.kind, item, ui.level)
         l.push(item)
         ref = { kind: entry.kind, i: l.length - 1 }
       }, 'place')
@@ -292,9 +292,9 @@ export class TopView {
       const w = Math.abs(b[0] - a[0]), h = Math.abs(b[1] - a[1])
       let ref: Ref | null = null
       this.doc.commit((def) => {
-        const item = entry.make([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]) as Item & { rect: number[]; level?: number }
+        const item = entry.make([(a[0] + b[0]) / 2, (a[1] + b[1]) / 2]) as Item & { rect: number[] }
         if (w > 0.2 && h > 0.2) item.rect = [Math.min(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[0], b[0]), Math.max(a[1], b[1])]
-        if (ui.level !== null) item.level = ui.level
+        if (ui.level !== null) putOnLevel(def, entry.kind, item, ui.level)
         const l = list(def, entry.kind, true)
         l.push(item)
         ref = { kind: entry.kind, i: l.length - 1 }
@@ -422,6 +422,8 @@ export class TopView {
     list(def, 'water').forEach((_, i) => this.volume(def, { kind: 'water', i }, 'rgba(47,135,166,0.55)', 'rgba(120,200,230,0.9)', selected({ kind: 'water', i })))
     list(def, 'kill').forEach((_, i) => this.volume(def, { kind: 'kill', i }, 'rgba(200,40,40,0.28)', 'rgba(255,90,90,0.9)', selected({ kind: 'kill', i }), true))
 
+    this.underground(def)
+
     // pieces, lowest first
     if (ui.layers.pieces) {
       const order = list(def, 'piece').map((_, i) => ({ r: { kind: 'piece' as Kind, i }, s: shapeOf(def, { kind: 'piece', i })! }))
@@ -539,7 +541,7 @@ export class TopView {
   private piece(def: MapDef, r: Ref, sh: Shape, pal: Record<PaletteKey, string>, sel: boolean) {
     const { ctx } = this
     const p = get(def, r) as Piece
-    const dim = !inLevel(p)
+    const dim = !inLevel(def, r)
     const key: PaletteKey = (p as { surface?: Surface }).surface ? SURFACES[(p as { surface: Surface }).surface].color : TYPE_COLOR[p.type] ?? 'concrete'
     const base = p.color?.startsWith('#') ? p.color : pal[(p.color as PaletteKey) ?? key] ?? pal[key]
     // higher things lighter, so stacked levels read from above
@@ -575,10 +577,47 @@ export class TopView {
     if (sel) this.outline(sh, '#58e1ff', 2)
   }
 
+  /**
+   * Format v2: the rooms below ground. Their outline always (dashed); open rooms (holes in
+   * the ground: stair wells) a little darker. Editing below ground, the rooms are the floor
+   * and the ground round them is dimmed.
+   */
+  private underground(def: MapDef) {
+    const ug = def.underground
+    if (!ug?.rooms?.length) return
+    const { ctx } = this
+    const below = ui.level === BELOW
+    const depth = depthOf(def)
+    if (below) {
+      const [W, D] = def.size
+      const [gx, gy] = this.toScreen(-W / 2, -D / 2)
+      ctx.fillStyle = 'rgba(8,8,12,0.6)'
+      ctx.fillRect(gx, gy, W * this.scale, D * this.scale)
+    }
+    for (const room of ug.rooms) {
+      const [x0, z0, x1, z1] = room.rect
+      const [ax, ay] = this.toScreen(Math.min(x0, x1), Math.min(z0, z1))
+      const w = Math.abs(x1 - x0) * this.scale, h = Math.abs(z1 - z0) * this.scale
+      ctx.fillStyle = below ? 'rgba(120,120,135,0.55)' : room.open ? 'rgba(0,0,0,0.35)' : 'rgba(0,0,0,0)'
+      ctx.fillRect(ax, ay, w, h)
+      ctx.strokeStyle = 'rgba(255,200,120,0.75)'
+      ctx.setLineDash(room.open ? [] : [5, 4])
+      ctx.strokeRect(ax, ay, w, h)
+      ctx.setLineDash([])
+      if (room.id && w > 40) {
+        ctx.font = '600 10px system-ui, sans-serif'
+        ctx.textAlign = 'left'
+        ctx.textBaseline = 'top'
+        ctx.fillStyle = 'rgba(255,200,120,0.85)'
+        ctx.fillText(`${room.id}${room.open ? '' : ` · −${depth} m`}`, ax + 3, ay + 3)
+      }
+    }
+  }
+
   private volume(def: MapDef, r: Ref, fill: string, stroke: string, sel: boolean, hatch = false) {
     const { ctx } = this
     const sh = shapeOf(def, r)!
-    ctx.globalAlpha = inLevel(get(def, r)) ? 1 : 0.3
+    ctx.globalAlpha = inLevel(def, r) ? 1 : 0.3
     this.path(sh)
     ctx.fillStyle = fill
     ctx.fill()
@@ -612,7 +651,7 @@ export class TopView {
   private marker(def: MapDef, r: Ref, sel: boolean, change?: string) {
     const { ctx } = this
     const it = get(def, r)!
-    if (!inLevel(it)) ctx.globalAlpha = 0.3
+    if (!inLevel(def, r)) ctx.globalAlpha = 0.3
     const at = (it as { at: XZ }).at
     const [x, y] = this.toScreen(at[0], at[1])
     const rad = Math.max(5, 0.45 * this.scale)
@@ -691,10 +730,12 @@ export function isTyping(e: KeyboardEvent) {
   return !!t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable)
 }
 
-/** Items carry an optional `level` once the format has levels (underground); without one they are on 0 */
-export function inLevel(it: Item | undefined) {
+/** On the level being edited (all levels: everything; zones are on every level). See levelOf in model.ts */
+export function inLevel(def: MapDef, r: Ref) {
+  const it = get(def, r)
   if (ui.level === null || !it) return true
-  return ((it as { level?: number }).level ?? 0) === ui.level
+  const l = levelOf(def, r.kind, it)
+  return l === null || l === ui.level
 }
 
 export function describe(def: MapDef, r: Ref): string {

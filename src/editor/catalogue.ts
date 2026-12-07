@@ -1,6 +1,7 @@
 import type { MapDef, Piece, PieceType, XZ, PickupSpot, Team, Surface, SkyPreset, Dir } from '../maps/format'
 import { MAP_FORMAT, MAP_VERSION } from '../maps/format'
 import { SURFACES, SKIES } from '../maps/palette'
+import { MODELS, withModel } from '../maps/assets/catalog'
 import type { Kind } from './model'
 
 /**
@@ -30,6 +31,37 @@ const P = (key: string, name: string, group: Entry['group'], piece: Record<strin
     return p
   },
 })
+
+/**
+ * A bought-in CC0 model (src/maps/assets/catalog.ts) over the kit piece it stands in for:
+ * the piece's collision either way, and the piece is what shows if the model does not load.
+ */
+const M = (model: string, name: string, group: Entry['group'], piece: Record<string, unknown>, tags = ''): Entry => {
+  const { at: _at, ...m } = withModel(model, { ...piece, at: [0, 0] } as Piece) as Piece & Record<string, unknown>
+  return P(`model-${model}`, `${name} · model`, group, m, `model cc0 ${model} ${String(piece.type)} ${tags}`)
+}
+
+/** One entry per model in the catalogue, with the kit piece the maps use under it */
+const MODEL_ENTRIES: Entry[] = [
+  M('sandbags', 'Sandbags', 'Cover', { type: 'sandbags', len: 3 }),
+  M('sandbags-short', 'Short sandbags', 'Cover', { type: 'sandbags', len: 2 }),
+  M('barrel', 'Barrel', 'Props', { type: 'barrel' }),
+  M('suv', 'SUV', 'Props', { type: 'vehicle', kind: 'jeep' }, 'car jeep vehicle'),
+  M('delivery', 'Delivery truck', 'Props', { type: 'vehicle', kind: 'truck' }, 'truck vehicle'),
+  M('log', 'Log', 'Nature', { type: 'block', size: [1.6, 0.35, 0.4], surface: 'wood', color: 'trunk' }, 'wood'),
+  M('pine', 'Pine', 'Nature', { type: 'tree', kind: 'pine', height: 6 }, 'tree'),
+  M('pine-b', 'Pine (snowy)', 'Nature', { type: 'tree', kind: 'pine', height: 6 }, 'tree'),
+  M('tree-round', 'Round tree', 'Nature', { type: 'tree', kind: 'round', height: 5 }, 'tree'),
+  M('tree-dead', 'Dead tree', 'Nature', { type: 'tree', kind: 'dead', height: 5 }, 'tree'),
+  M('rock-moss', 'Mossy rock', 'Nature', { type: 'rock', size: 1.6 }, 'stone boulder'),
+  M('rock-b', 'Rock', 'Nature', { type: 'rock', size: 1.6 }, 'stone boulder'),
+  M('bush', 'Bush', 'Nature', { type: 'bush', size: 1.2 }, 'shrub'),
+  M('bush-berries', 'Berry bush', 'Nature', { type: 'bush', size: 1.2 }, 'shrub'),
+]
+// a model added to the catalogue without an entry here still shows (as a plain model, its own box)
+for (const id of Object.keys(MODELS)) {
+  if (!MODEL_ENTRIES.some((e) => e.key === `model-${id}`)) MODEL_ENTRIES.push(P(`model-${id}`, `${id} · model`, 'Props', { type: 'model', model: id }, `model cc0 ${id}`))
+}
 
 export const CATALOGUE: Entry[] = [
   P('block', 'Block', 'Structure', { type: 'block', size: [4, 3, 0.6] }, 'box wall outer'),
@@ -66,6 +98,7 @@ export const CATALOGUE: Entry[] = [
   P('ladder', 'Ladder', 'Gameplay', { type: 'ladder', height: 2.4, dir: 'n' }, 'climb'),
   P('spikes', 'Spike trap', 'Gameplay', { type: 'trap', kind: 'spikes', size: [2, 2] }, 'trap hazard kill'),
   P('fire', 'Fire trap', 'Gameplay', { type: 'trap', kind: 'fire', size: [2, 2], cycle: [2, 3] }, 'trap hazard burn'),
+  ...MODEL_ENTRIES,
 
   ...(['a', 'b', 'ffa'] as Team[]).map((team): Entry => ({
     key: `spawn-${team}`, name: `Spawn ${team === 'ffa' ? 'FFA' : team.toUpperCase()}`, group: 'Markers', kind: 'spawn', tags: 'spawn player start team',

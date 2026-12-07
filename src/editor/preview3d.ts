@@ -2,6 +2,7 @@ import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
 import type { MapDef, PickupSpot } from '../maps/format'
 import { buildMap, type BuiltMap } from '../maps/build'
+import { modelsIn, getModel, preloadModels } from '../maps/assets/models'
 import { SKIES, PALETTE } from '../maps/palette'
 import { shapeOf, type Ref } from './model'
 
@@ -71,6 +72,13 @@ export class Preview3D {
     const key = JSON.stringify(def)
     if (key === this.lastKey) return
     this.lastKey = key
+    // CC0 model pieces: built with their kit fallback until the model is in, then rebuilt once
+    const missing = modelsIn(def).filter((id) => !getModel(id))
+    if (missing.length) {
+      void preloadModels(def).then(() => {
+        if (this.lastKey === key && missing.some((id) => getModel(id))) { this.lastKey = ''; this.update(def) }
+      })
+    }
     if (this.built) {
       this.scene.remove(this.built.group)
       this.built.dispose()

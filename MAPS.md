@@ -1,17 +1,21 @@
 # Maps
 
-Data-driven maps built from a modular low-poly kit, made in code (no downloads).
-The playground stays the default and is untouched until you switch.
+Data-driven maps built from a modular low-poly kit, made in code, with a few small CC0 models on top
+(see "CC0 kits"). The playground stays the default and is untouched until you switch.
 
 | Map | id | What it is |
 |---|---|---|
 | Playground | `playground` | The open sandbox: props, shooting range, horses, environments (Esc menu) |
 | Arena 1 | `arena1` | Compact mirrored 2-team arena, 40 × 40 m, for 1v1 / 2v2: a team map, with an underground passage |
 | Outpost | `outpost` | Outdoor sample, 48 × 48 m: road, compound, lookout tower, vehicles, cistern, trees; free for all |
+| Longshot | `longshot` | Long 2-team sniper map, 120 × 24 m east–west: towers with firing slits, a valley, a mid hut, a high ridge route, a wet ditch with an underpass; a team map (`scripts/longshot-qa.mjs`) |
+
+Make or change one in the **map editor** (`/editor.html`, see "Editor" below): top-down grid, 3D preview,
+catalogue (kit pieces and CC0 models), levels for maps with an underground, Play, an optional AI panel.
 
 ## Switching
 
-- Chat: `/map` lists the maps, `/map arena1`, `/map outpost`, `/map playground`.
+- Chat: `/map` lists the maps, `/map arena1`, `/map outpost`, `/map longshot`, `/map playground`.
 - Esc menu: the Maps group (the current one is marked).
 - URL: `?map=arena1` starts there (offline).
 - Picking an environment (Beach, Forest…) in the menu goes back to the playground first: environments are the playground's skins.
@@ -25,7 +29,9 @@ The arena server reads the same map files (`party/maps.ts` imports `src/maps/dat
 
 - **The room's map.** `welcome.map` says which map the room is on; clients load it before they spawn
   (the server holds their position at the spawn until they arrive). Default: the playground, as before.
-- **Rotation** (opt-in, Worker vars; NET.md): `MAP_ROTATION=arena1,outpost` runs the maps in turn. A round
+- **The server's maps** are listed in `SERVER_MAPS` (`party/maps.ts`): playground, arena1, outpost, longshot.
+  A new map file needs a line there too (one import, one `fromDef`), or the server does not know it.
+- **Rotation** (opt-in, Worker vars; NET.md): `MAP_ROTATION=arena1,outpost,longshot` runs the maps in turn. A round
   lasts `MAP_ROUND_S` (600) or until `MAP_ROUND_FRAGS` (off); then the scoreboard stays up `MAP_END_S` (10 s,
   nobody gets hurt), everyone's frags go into the top list, the room moves to the next map (`map` message),
   frags start at 0 and everyone respawns on the new map.
@@ -114,14 +120,18 @@ src/maps/
   index.ts      registry, /map, menu, ?map= (the kit loads on first use)
   shared.ts     no three.js: anchor, mode, world spawns/bounds, the underground's floorAt (server too)
   underground.ts  v2: rooms below ground → floor, walls, ceilings, lamps; holes; darker below
-  data/         arena1.ts, outpost.ts, mirror.ts (north ↔ south mirroring for 2-team maps)
+  data/         arena1.ts, outpost.ts, longshot.ts, mirror.ts (north ↔ south mirroring for 2-team maps)
 party/maps.ts   the server's view of the maps (spawns, bounds, mode, lowest floor)
 src/bots/nav.ts the bots' navigation graph on a map
 ```
 
 - A map sits at a fixed spot in the world (`MAP_ANCHOR`, 62 m south of the playground's middle) so it
   never overlaps the playground's props, range, pickups or horses, and stays inside `WORLD_RADIUS`
-  (95 m, the server's bound too). That is why a map is at most 50 × 50 m.
+  (95 m, the server's bound too). So the size limit is per axis (`MAP_MAX_SIZE`, `mapMaxWidth` in
+  `format.ts`): at most 50 m deep (z), so its edge toward the playground stays 37 m from the world's
+  middle (the playground's props are hidden while a map is on, but still solid); and as wide (x) as the
+  circle allows at that depth, with players kept 0.4 m inside the edge: 78.9 m at 50 deep, 98 m at 40,
+  120.9 m at 24 (Longshot, 120 × 24), ≈ 145 m for a thin strip. `validateMap` checks both.
 - Loading hides the playground (visual only), pauses its pickups, adds the map's pickups and horses,
   sets the sky, fog, sun and ambient light, moves the shadow camera over the map and spawns you on a
   team spawn. Unloading puts back exactly what was there.
@@ -152,7 +162,7 @@ every v1 map stays valid as it is (`MAP_VERSION` is still 1, `MAP_VERSION_LATEST
   format: 'gubbe-map', version: 1,
   id: 'my-map',                 // a–z 0–9 -, what /map takes
   name: 'My Map',
-  size: [40, 40],               // playable square, ≤ 50 × 50; players are kept inside
+  size: [40, 40],               // playable box [x, z]: z ≤ 50, x ≤ mapMaxWidth(z); players are kept inside
   atmosphere: { sky: 'noon' },  // noon | dusk | overcast | night | playground; optional fog, sun [x,y,z]
   palette: { teamA: '#e0773d' },// optional colour overrides
   ground: { surface: 'sand', outside: 'hills' },  // outside: a surface, 'hills' or 'none'
@@ -215,7 +225,7 @@ Every piece: `type`, `at: [x, z]` (middle of its footprint), optional `y` (base 
 
 ## How an AI should write a map
 
-1. **Start from the brief and a sketch.** Decide the size (≤ 50 × 50), where each team starts, and
+1. **Start from the brief and a sketch.** Decide the size (≤ 50 deep; up to ≈ 79 m wide at 50 deep, 121 m at 24), where each team starts, and
    3–5 named places (zones). Write those first; they are what a person will point at ("the hut",
    "mid deck"). Give pieces people will talk about an `id`.
 2. **Block out with big pieces before props:** outer walls (`block`), floors/tiles, platforms,
@@ -271,7 +281,7 @@ and add a line to `MAPS` in `src/maps/index.ts`.
 
 ## QA
 
-`npm run dev`, then `node scripts/maps-qa.mjs` (env `SCENE_URL`, `OUT`; `PARTY=localhost:8787` adds a
+`npm run dev`, then `node scripts/maps-qa.mjs` (all maps), `node scripts/longshot-qa.mjs` (Longshot: spawns, sightline, routes, size check) (env `SCENE_URL`, `OUT`; `PARTY=localhost:8787` adds a
 multiplayer check). `node scripts/maps-mp-qa.mjs` covers the underground (walk down, through, up; floor,
 camera, aim, shots and grenades below ground; darker), bots on Arena 1 and Outpost (60 s of game time each,
 stepped at 30 Hz: never stuck, inside the map, pads/ladders/pickups, team sides, team-aware fighting) and,
@@ -299,7 +309,7 @@ src/editor/
   preview3d.ts         3D preview with the game's buildMap(), sky presets, tone mapping, orbit camera
   catalogue.ts         placeable pieces (+ variants) and markers, new-map template, tile letters
   thumbs.ts            catalogue thumbnails rendered from the real kit
-  props.ts             properties form per piece type (plus any unknown field, e.g. a future `level`)
+  props.ts             properties form per piece type (plus any other field it carries, e.g. a model's `fallback`)
   validate.ts          validateMap() + editor checks
   diff.ts, patch.ts    AI answers: patch/full → whole map, diff for the preview
   ai.ts, schema.ts     AI panel, the compact format summary, the copy-prompt text
@@ -308,8 +318,8 @@ netlify/functions/map-ai.ts   the AI endpoint (server side)
 src/maps/custom.ts            ?map=custom: the game reads the editor's draft
 ```
 
-**Maps.** Load built-in (Arena 1, Outpost, and any map added to `MAPS`; the playground is not a map file),
-**New** (name, size ≤ 50 × 50, sky, ground, outside, team colours; starts with outer walls and a spawn
+**Maps.** Load built-in (Arena 1, Outpost, Longshot, and any map added to `MAPS`; the playground is not a map file),
+**New** (name, size within the format's limit (above), sky, ground, outside, team colours; starts with outer walls and a spawn
 per team), **Open…** a JSON file. Every change is autosaved to localStorage and restored next time.
 
 **Views.** Top-down grid (north up, 2 m lines, the x = 0 / z = 0 mirror lines dashed), a 3D preview built by
@@ -330,9 +340,21 @@ the game's own builder, or both (`1` 2D, `2` split, `3` 3D). Layers: tiles, piec
 | arrows | nudge one step (`Shift`: 4) · `Ctrl+A` all · `F` fit · `Space`/middle/right drag pans · wheel zooms · `?` all shortcuts |
 
 A selected jump pad shows its landing spot; drag the spot to aim it. Properties edits every field of
-the selected thing (map settings when nothing is selected). **Level:** the selector stays hidden until
-items carry a numeric `level` (the underground work); then it filters the top view and new items get
-that level.
+the selected thing (map settings when nothing is selected).
+
+**Levels.** Shown on maps with an underground (format v2, e.g. Arena 1): *All levels*, *Ground*, *Below
+ground (−depth)*. The format has no level field: a thing is below ground when its base `y` is at least half
+the depth down (the well stairs and the passage's health pack say `y: -3.2`); water by its top, kill
+volumes by their top; zones show on every level. Picking a level dims the rest and only lets you select
+what is on it; new things placed on *Below ground* get `y = -depth` (water and kill volumes move down
+by the depth). The rooms are drawn on the grid: open rooms (wells, holes in the ground) solid outline,
+roofed rooms (passages) dashed; on *Below ground* they are the light floor and the ground round them is dark.
+Rooms themselves are edited in Properties (map settings, `underground`) for now.
+
+**Models.** The catalogue lists every CC0 model (`… · model`, under Cover, Props and Nature) as a `model`
+piece over the kit piece it stands in for (`withModel`), so collision is the kit piece's; Properties
+picks the model, `scale`, `collide`. The 3D preview builds with the kit piece first and rebuilds once the
+model has downloaded.
 
 **Problems** tab: `validateMap()` (errors, the same check the game runs) plus editor warnings: missing or
 uneven team spawns, overlapping spawns, spawns/pickups inside something solid, spawns/pickups floating
@@ -376,7 +398,8 @@ that limit; ask for smaller changes or a map in steps. Local: `ai=<url>` in the 
 - `npm run dev`, then `node scripts/editor-qa.mjs` (env `EDITOR_URL`, `OUT`): loads Arena 1, paints,
   places a crate and a spawn, rotates, nudges, mirrors, undo/redo, problems (overlapping spawns),
   Save → Open round trip, Copy as TS, the AI panel (not configured → fallback; pasted answer → diff →
-  Accept → undo), the level selector, Play (the game loads the draft, the player stands on its spawn),
+  Accept → undo), the levels on Arena 1's underground (placing below ground, selecting only that level,
+  no selector on Outpost), the model pieces (listed, placed with their fallback), Play (the game loads the draft, the player stands on its spawn),
   the phone view. Screenshots in `qa/editor/`.
 - `node scripts/map-ai-test.mjs`: the function bundled with esbuild and a mocked API (no key, no real
   call): 405/503/401/413/400, patch and full answers, the retry, upstream 429, cut-off answers, the

@@ -41,7 +41,7 @@ export interface MapDeps {
 /**
  * Where maps sit in the world: south of the playground's middle, clear of its
  * props, range, pickups and horses, and inside WORLD_RADIUS (95 m, also the
- * server's bound) for a map of up to 50 × 50 m.
+ * server's bound) for a map within MAP_MAX_SIZE / mapMaxWidth (format.ts).
  */
 export const MAP_ANCHOR = new THREE.Vector3(...MAP_ANCHOR_XYZ)
 

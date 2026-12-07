@@ -1,7 +1,7 @@
 // Unit tests for the arena rules (party/arena.ts): no server, no browser (PARTY=host:port adds a live pass).
 //   node scripts/arena-test.mjs        (Node 22.18+: runs the .ts directly)
 import { Arena } from '../party/arena.ts'
-import { PROTOCOL_VERSION, RAIL_COOLDOWN_MS, RESPAWN_MS, TIMEOUT_MS, cleanText, parseClientMsg } from '../src/net/protocol.ts'
+import { PROTOCOL_FEATURES, PROTOCOL_VERSION, RAIL_COOLDOWN_MS, RESPAWN_MS, TIMEOUT_MS, cleanText, parseClientMsg } from '../src/net/protocol.ts'
 
 let fails = 0
 const check = (name, ok, info) => {
@@ -9,7 +9,7 @@ const check = (name, ok, info) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${info !== undefined ? '  ' + JSON.stringify(info) : ''}`)
 }
 
-function setup() {
+function setup(config) {
   const sent = [] // [to, msg]  (to = '*' for broadcast)
   const closed = []
   let saved = null
@@ -20,7 +20,7 @@ function setup() {
     loadTop: async () => [],
     saveTop: async (top) => { saved = top },
   }
-  const arena = new Arena(io)
+  const arena = new Arena(io, config)
   let now = 1000
   const join = (id, name, extra = {}) => {
     arena.connect(id, now)
@@ -155,6 +155,22 @@ check('parse rejects junk', parseClientMsg('{nope') === null && parseClientMsg('
   t.advance(TIMEOUT_MS + 1)
   t.arena.tick(t.now)
   check('silent players time out after 10 s', !t.arena.players.has('b') && t.of('leave').some((m) => m.id === 'b' && m.reason === 'timeout'))
+}
+
+// ---- maps on the server: Longshot (120 × 24, east-west, two teams) from its own map file
+{
+  const s = setup({ rotation: ['longshot'] })
+  const wa = s.join('a', 'Ann', { f: PROTOCOL_FEATURES })
+  const wb = s.join('b', 'Ben', { f: PROTOCOL_FEATURES })
+  const side = (w) => (w.self.team === 'b' ? w.spawn[0] < -40 : w.spawn[0] > 40) // B west, A east
+  const inBox = (p) => p[0] >= -60 && p[0] <= 60 && p[2] >= -74 && p[2] <= -50 && Math.hypot(p[0], p[2]) < 95
+  check('longshot: the room is on it, a team map', wa.map === 'longshot' && wa.mode === 'teams', { map: wa.map, mode: wa.mode })
+  check('longshot: two players on opposite teams', wa.self.team && wb.self.team && wa.self.team !== wb.self.team, [wa.self.team, wb.self.team])
+  check('longshot: each spawns on their own team\'s side, inside the map and the world', side(wa) && side(wb) && inBox(wa.spawn) && inBox(wb.spawn), [wa.spawn, wb.spawn])
+  s.advance(9000) // past the hold at the spawn while the map loads
+  s.place('a', [59, 0, -70]); s.advance(66); s.snap('a', [63, 0, -70])
+  const p = s.arena.players.get('a').snap.p
+  check('longshot: positions are kept in its box', p[0] > 59 && p[0] <= 61, p)
 }
 
 // ---- the real server (party/server.ts on wrangler dev), only with PARTY=host:port

@@ -1,5 +1,6 @@
 // QA for the map editor (editor.html, src/editor, MAPS.md → Editor): open it, load Arena 1,
 // paint tiles, place a crate and a spawn, rotate, mirror, undo/redo, validate, export JSON,
+// levels (Arena 1's underground), the CC0 model pieces,
 // re-import it, the AI panel (not configured → fallback; paste → diff preview → accept → undo),
 // "Play this map" (the game loads the draft and the player spawns on it), the phone view.
 //
@@ -173,12 +174,44 @@ check('Accept applies the proposal', (await counts()).pieces === piecesBeforeAi 
 await page.keyboard.press('Control+z')
 check('Accept is undoable', (await counts()).pieces === piecesBeforeAi)
 
-// --- level selector: hidden until the map has levels (the underground format adds `level`)
-const hiddenBefore = await E(() => document.getElementById('level-wrap').hidden)
-await E(() => window.__editor.doc.commit((d) => { d.pieces[0].level = -1 }))
-const shownAfter = await E(() => !document.getElementById('level-wrap').hidden && document.querySelectorAll('#level option').length === 3)
+// --- levels: Arena 1 has an underground (format v2): Ground / Below ground; placing below sits on its floor
+const lv = await E(() => ({ shown: !document.getElementById('level-wrap').hidden, options: [...document.querySelectorAll('#level option')].map((o) => o.textContent) }))
+check('level selector on a map with an underground: All, Ground, Below ground', lv.shown && lv.options.length === 3 && /Below ground/.test(lv.options[2]), lv)
+await page.selectOption('#level', '-1')
+const dimmed = await E(() => window.__editor.ui.level)
+await page.click('.item[data-key="crate"]')
+await clickMap(8, 0)
+await page.keyboard.press('Escape')
+const under = await E(() => window.__editor.doc.def.pieces.at(-1))
+check('placing on Below ground puts it on the underground floor (y = -depth)', dimmed === -1 && under.type === 'crate' && under.y === -3.2, under)
+await frames(3)
+await page.screenshot({ path: path.join(OUT, '04b-below-ground.png') })
+check('only things below ground are selectable there (the stair well, not the deck above)', await E(() => {
+  const t = window.__editor.top
+  const d = window.__editor.doc.def
+  const well = d.pieces.findIndex((p) => p.id === 'well-b')
+  const r = t.hitTest(d.pieces[well].at)
+  return r && r.kind === 'piece' && d.pieces[r.i].y !== undefined && d.pieces[r.i].y <= -1.6
+}))
 await page.keyboard.press('Control+z')
-check('level selector shows only when items carry a level', hiddenBefore && shownAfter && await E(() => document.getElementById('level-wrap').hidden))
+await page.selectOption('#level', '')
+await page.selectOption('#map-select', 'outpost')
+await page.waitForFunction(() => window.__editor.doc.def.id === 'outpost')
+await frames(2)
+check('no level selector on a map without an underground', await E(() => document.getElementById('level-wrap').hidden))
+
+// --- the CC0 model pieces are in the catalogue and place as model pieces (with their kit fallback)
+const modelItems = await E(() => [...document.querySelectorAll('.item[data-key^="model-"]')].map((e) => e.dataset.key))
+check('catalogue lists the CC0 model pieces', modelItems.length >= 14 && modelItems.includes('model-sandbags') && modelItems.includes('model-suv'), modelItems)
+const nBefore = (await counts()).pieces
+await page.click('.item[data-key="model-sandbags"]')
+await clickMap(2, 6)
+await page.keyboard.press('Escape')
+const mp = await E(() => window.__editor.doc.def.pieces.at(-1))
+check('placing a model piece: type model, its fallback kit piece kept', (await counts()).pieces === nBefore + 1 && mp.type === 'model' && mp.model === 'sandbags' && mp.fallback?.type === 'sandbags' && mp.at[0] === 2, mp)
+await page.waitForFunction(() => (window.__editor.preview?.stats.meshes ?? 0) > 0, null, { timeout: 20000 }).catch(() => {})
+check('validateMap() has no errors with the model piece', await E(() => window.__editor.issues().filter((i) => i.level === 'error').length) === 0, await E(() => window.__editor.issues().map((i) => i.msg)))
+await page.keyboard.press('Control+z')
 
 // --- 2D only and 3D only views
 await page.keyboard.press('Digit3')

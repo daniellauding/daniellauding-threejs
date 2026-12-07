@@ -9,6 +9,9 @@
  * Collision is never written by hand: every piece knows its own boxes.
  */
 
+import { MAP_ANCHOR_XYZ } from './shared.ts'
+import { WORLD_RADIUS } from '../net/protocol.ts'
+
 export const MAP_FORMAT = 'gubbe-map'
 /** The version every v1 map declares (still valid: v2 only adds optional fields) */
 export const MAP_VERSION = 1
@@ -19,8 +22,26 @@ export const MAP_VERSION = 1
  */
 export const MAP_VERSION_LATEST = 2
 export type MapVersion = 1 | 2
-/** A map fits in this square (metres) round its middle */
-export const MAP_MAX_SIZE = 50
+/**
+ * How big a map may be. Every map sits at MAP_ANCHOR_XYZ (62 m from the world's middle)
+ * and players never leave the world's circle (WORLD_RADIUS, 95 m, the server's bound
+ * too), so the limit is per axis:
+ * - depth (z) at most 50 m: the map's edge toward the playground stays 37 m from the
+ *   world's middle, clear of the playground's props (hidden while a map is on, still solid);
+ * - width (x) as wide as the circle allows at that depth (`mapMaxWidth`): ≈ 145 m for a
+ *   thin strip, 120.9 m at 24 m deep (Longshot is 120 × 24), 78.9 m at 50 m deep.
+ * Players are kept MAP_EDGE inside the edge, so that is what must stay in the circle.
+ */
+export const MAP_EDGE = 0.4
+const MAP_MAX_DEPTH = 50
+/** The widest a map may be (x, metres) at a given depth (z) */
+export function mapMaxWidth(depth: number): number {
+  const zFar = Math.abs(MAP_ANCHOR_XYZ[2]) + depth / 2 - MAP_EDGE
+  if (zFar >= WORLD_RADIUS) return 0
+  return Math.floor((Math.sqrt(WORLD_RADIUS ** 2 - zFar ** 2) + MAP_EDGE) * 2 * 10) / 10
+}
+/** Per axis [x, z] (metres): the width also depends on the depth (mapMaxWidth) */
+export const MAP_MAX_SIZE: readonly [number, number] = [mapMaxWidth(0), MAP_MAX_DEPTH]
 
 export type XZ = [number, number]
 export type XYZ = [number, number, number]
@@ -147,7 +168,7 @@ export interface MapDef {
   id: string
   name: string
   description?: string
-  /** Playable square [x, z] (metres, ≤ 50 each). Players are kept inside it */
+  /** Playable box [x, z] (metres; z ≤ 50, x as the world allows: MAP_MAX_SIZE, mapMaxWidth). Players are kept inside it */
   size: XZ
   atmosphere: {
     sky: SkyPreset
@@ -193,7 +214,9 @@ export function validateMap(m: MapDef): string[] {
   if ((m.underground || m.mode) && m.version !== MAP_VERSION_LATEST) out.push('mode and underground need version 2')
   if (!/^[a-z0-9-]{1,32}$/.test(m.id)) out.push('id: lower-case letters, digits and -')
   const [w, d] = m.size ?? [0, 0]
-  if (!(w > 0 && d > 0 && w <= MAP_MAX_SIZE && d <= MAP_MAX_SIZE)) out.push(`size must be within ${MAP_MAX_SIZE}×${MAP_MAX_SIZE}`)
+  if (!(w > 0 && d > 0)) out.push('size must be two positive numbers [x, z]')
+  else if (d > MAP_MAX_SIZE[1]) out.push(`size: at most ${MAP_MAX_SIZE[1]} m deep (z), ${d} given`)
+  else if (w > mapMaxWidth(d)) out.push(`size: at ${d} m deep a map is at most ${mapMaxWidth(d)} m wide (x), ${w} given (the world's ${WORLD_RADIUS} m circle)`)
   const inside = (p: XZ, what: string) => {
     if (Math.abs(p[0]) > w / 2 || Math.abs(p[1]) > d / 2) out.push(`${what} at [${p}] is outside the map`)
   }

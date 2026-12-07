@@ -22,7 +22,8 @@ import type { MapDef, Piece, PickupSpot, Team, XZ, Dir } from '../format'
  * the middle; east–west at 140 m the far corners would be 102 m out. At 120 × 24
  * the corners are 95.3 m out and the player (kept 0.4 m inside the edge) never
  * gets further than 94.7 m, so nothing changes in the world bound.
- * The format's 50 m limit (validateMap) is the one thing this map steps over.
+ * The format's size limit is per axis for this (MAP_MAX_SIZE, mapMaxWidth): ≤ 50 m deep,
+ * as wide as the world's circle allows at that depth (120.9 m at 24 m deep).
  */
 
 const FLIP: Record<Dir, Dir> = { n: 'n', s: 's', e: 'w', w: 'e' }

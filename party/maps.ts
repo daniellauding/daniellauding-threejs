@@ -5,6 +5,7 @@
  */
 import arena1 from '../src/maps/data/arena1.ts'
 import outpost from '../src/maps/data/outpost.ts'
+import longshot from '../src/maps/data/longshot.ts'
 import type { MapDef } from '../src/maps/format.ts'
 import { mapMode, worldBounds, worldSpawns, below, type SpawnPoint } from '../src/maps/shared.ts'
 import { SPAWNS, WORLD_RADIUS, type MapModeWire } from '../src/net/protocol.ts'
@@ -46,6 +47,7 @@ export const SERVER_MAPS: Record<string, ServerMap> = {
   playground: PLAYGROUND,
   arena1: fromDef(arena1),
   outpost: fromDef(outpost),
+  longshot: fromDef(longshot),
 }
 
 /** Keep a feet position inside the map (mutates p) */

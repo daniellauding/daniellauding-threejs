@@ -1,8 +1,9 @@
 import type { MapDef, Piece } from '../maps/format'
 import { PALETTE } from '../maps/palette'
+import { MODELS } from '../maps/assets/catalog'
 import { SURFACE_LIST, SKY_LIST, DIR_LIST } from './catalogue'
 import type { Doc } from './doc'
-import { get, type Ref } from './model'
+import { get, clampSize, type Ref } from './model'
 import { describe } from './topview'
 
 /**
@@ -43,6 +44,8 @@ const PIECE_FIELDS: Record<string, Field[]> = {
   trap: [f('kind', 'select', { options: ['spikes', 'fire'] }), f('size', 'xz'), f('cycle', 'pair', { hint: 'on s, off s' })],
   ladder: [DIRF, f('height', 'num', { step: 0.1 })],
   lamp: [f('height', 'num', { step: 0.1 })],
+  // a CC0 model over a kit piece (`fallback`: its collision, and what shows if the model does not load)
+  model: [f('model', 'select', { options: Object.keys(MODELS) }), DIRF, f('scale', 'num', { step: 0.1 }), f('collide', 'select', { options: ['', 'box', 'none'] })],
 }
 
 const KIND_FIELDS: Record<string, Field[]> = {
@@ -235,7 +238,7 @@ function renderMap(root: HTMLElement, doc: Doc) {
   form.append(text('name', def.name, (v) => setTop((d) => { d.name = v })))
   form.append(text('description', def.description ?? '', (v) => setTop((d) => { if (v) d.description = v; else delete d.description })))
   const sw = numberInput(def.size[0], 2), sd = numberInput(def.size[1], 2)
-  const setSize = () => setTop((d) => { d.size = [Math.min(50, Math.max(4, +sw.value || 40)), Math.min(50, Math.max(4, +sd.value || 40))] })
+  const setSize = () => setTop((d) => { d.size = clampSize(+sw.value || 40, +sd.value || 40) })
   sw.onchange = setSize; sd.onchange = setSize
   form.append(labelled('size', sw, sd))
   const sel = (label: string, options: string[], value: string, fn: (v: string) => void) => {

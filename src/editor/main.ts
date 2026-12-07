@@ -1,5 +1,6 @@
 import './editor.css'
 import type { MapDef, Surface, SkyPreset, XZ, Piece } from '../maps/format'
+import { MAP_MAX_SIZE, mapMaxWidth } from '../maps/format'
 import { MAPS } from '../maps/index'
 import { PALETTE, SURFACES } from '../maps/palette'
 import { Doc, readAutosave } from './doc'
@@ -13,7 +14,7 @@ import { checkMap, type Issue } from './validate'
 import { AiPanel } from './ai'
 import { download, parseMap, toTs, play, copyText } from './io'
 import {
-  KINDS, list, get, center, setCenter, rotateRefs, mirrorItem, mirrorIsSelf, isRectKind,
+  KINDS, list, get, center, setCenter, rotateRefs, mirrorItem, mirrorIsSelf, isRectKind, levelsOf, depthOf, BELOW, clampSize,
   type Ref, type MirrorAxis, type Item,
 } from './model'
 
@@ -297,26 +298,24 @@ function renderPaint() {
   root.append(t, sw, brush)
 }
 
-// ------------------------------------------------------------------ levels (shown only when the format has them)
+// ------------------------------------------------------------------ levels (shown only when the map has an underground)
 function renderLevels() {
-  const def = doc.def as MapDef & { levels?: unknown[] }
-  const levels = new Set<number>()
-  for (const kind of KINDS) for (const it of list(def, kind)) { const l = (it as { level?: unknown }).level; if (typeof l === 'number') levels.add(l) }
-  if (Array.isArray(def.levels)) def.levels.forEach((l, i) => levels.add(typeof (l as { level?: unknown })?.level === 'number' ? (l as { level: number }).level : i))
+  const levels = levelsOf(doc.def)
   const wrap = $('#level-wrap')
-  wrap.hidden = levels.size === 0
-  if (!levels.size) { ui.level = null; return }
-  levels.add(0)
+  wrap.hidden = levels.length === 0
+  if (!levels.length) { ui.level = null; return }
+  if (ui.level !== null && !levels.includes(ui.level)) ui.level = null
   const sel = $<HTMLSelectElement>('#level')
   sel.replaceChildren()
   const all = document.createElement('option')
   all.value = ''
   all.textContent = 'All levels'
   sel.append(all)
-  for (const l of [...levels].sort((a, b) => b - a)) {
+  const depth = depthOf(doc.def)
+  for (const l of levels) {
     const o = document.createElement('option')
     o.value = String(l)
-    o.textContent = l === 0 ? 'Level 0 (ground)' : l < 0 ? `Level ${l} (under)` : `Level ${l}`
+    o.textContent = l === 0 ? 'Ground' : l === BELOW ? `Below ground${depth !== null ? ` (−${depth} m)` : ''}` : `Level ${l}`
     sel.append(o)
   }
   sel.value = ui.level === null ? '' : String(ui.level)
@@ -382,13 +381,13 @@ function openNew() {
     row('Name', name); row('Size (m)', w, d); row('Sky', sky); row('Ground', ground); row('Outside', outside); row('Team colours', ta, tb)
     const note = document.createElement('p')
     note.className = 'muted'
-    note.textContent = 'Starts with outer walls and one spawn per team. The current map stays in the undo history.'
+    note.textContent = `Size: up to ${MAP_MAX_SIZE[1]} m deep; the width the world allows at that depth (${mapMaxWidth(MAP_MAX_SIZE[1])} m at ${MAP_MAX_SIZE[1]}, ${mapMaxWidth(24)} m at 24). Starts with outer walls and one spawn per team. The current map stays in the undo history.`
     const go = document.createElement('button')
     go.className = 'btn primary'
     go.textContent = 'Create'
     go.dataset.action = 'create'
     go.onclick = () => {
-      const size: [number, number] = [Math.min(50, Math.max(8, +w.value || 40)), Math.min(50, Math.max(8, +d.value || 40))]
+      const size = clampSize(+w.value || 40, +d.value || 40, 8)
       const palette: Record<string, string> = {}
       if (ta.value !== PALETTE.teamA) palette.teamA = ta.value
       if (tb.value !== PALETTE.teamB) palette.teamB = tb.value

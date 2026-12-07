@@ -212,9 +212,8 @@ const after = await ev(`await wait(600); return { horses: G.tps.stable.horses.le
   map: G.maps.currentMap(), items: G.interactions.items.length, visible: G.scene.children.filter((o) => o.visible).length, mapGroups: G.scene.children.filter((o) => o.name.startsWith('map-')).length }`)
 check('back on the playground as before', after.map === 'playground' && after.horses === base.horses && after.pickups === base.pickups && after.parked === 0 && after.items === base.items && after.visible === base.visible && after.mapGroups === 0, { base, after })
 
-// the format caps maps at 50 m (MAP_MAX_SIZE): Longshot is 120 × 24 on purpose, so that one warning is expected
-const other = mapWarnings.filter((w) => !/^Map longshot:.*size must be within 50×50/.test(w) || /outside|legend|needs|tiles/.test(w))
-check('longshot: validateMap finds nothing but the known size cap', other.length === 0, mapWarnings)
+// the format's size limit is per axis and bounded by the world's circle (MAP_MAX_SIZE, mapMaxWidth): 120 × 24 fits
+check('longshot: validateMap finds nothing (120 × 24 is within the size limit)', mapWarnings.length === 0, mapWarnings)
 check('no page errors', errors.length === 0, errors.slice(0, 5))
 fs.writeFileSync(path.join(OUT, 'results.json'), JSON.stringify(results, null, 2))
 console.log(fails ? `\n${fails} FAILED` : '\nall ok', '→', OUT)

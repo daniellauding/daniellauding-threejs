@@ -17,6 +17,7 @@ import { mapMode } from '../maps/shared.ts'
 import { lookFor } from '../net/characters'
 import type { Pickup } from '../weapon/pickups'
 import { navFor, type MapNav } from './nav'
+import { fallDamage, inMapWater } from '../weapon/fall'
 
 /**
  * Bots for testing, offline and easy: a colour variant of the character with a
@@ -27,8 +28,10 @@ import { navFor, type MapNav } from './nav'
  *
  * On a map (src/maps) they play the map: they spawn on its spawns, walk its
  * navigation graph (src/bots/nav.ts: floors, stairs, ramps, ladders, jump pads,
- * the underground), only see you with nothing solid between, pick up health
- * and the machinegun, and fight each other too. On team maps they take sides
+ * the underground), only see you with nothing solid between, pick up health,
+ * the machinegun and the sniper rifle (a sniper bot sees twice as far, shoots
+ * slower and hits harder), and fight each other too. Falls hurt them as they
+ * hurt you (src/weapon/fall.ts). On team maps they take sides
  * (the first bot is on the other team, the next on yours, …), wear the team's
  * colour, and nobody hurts their own team.
  *
@@ -56,8 +59,13 @@ const REACTION = 1.0
 const KEEP = 11
 const RESPAWN = 3
 /** Easy: how often a shot lands (falls off with distance and your speed) */
-const ACCURACY: Partial<Record<WeaponId, number>> = { rail: 0.3, mg: 0.2 }
-const DAMAGE: Partial<Record<WeaponId, number>> = { rail: 35, mg: 5 }
+const ACCURACY: Partial<Record<WeaponId, number>> = { rail: 0.3, mg: 0.2, sn: 0.35, pi: 0.25 }
+const DAMAGE: Partial<Record<WeaponId, number>> = { rail: 35, mg: 5, sn: 55, pi: 12 }
+/** Rounds a bot gets with a sniper rifle; when they are gone it draws its pistol */
+const BOT_SN_ROUNDS = 10
+/** How far off a shot still has its full odds (m): the sniper keeps them three times as far */
+const AIM_FALLOFF: Partial<Record<WeaponId, number>> = { sn: 120 }
+type BotWeapon = 'rail' | 'mg' | 'sn' | 'pi'
 
 interface Bot {
   info: PlayerInfo
@@ -69,7 +77,7 @@ interface Bot {
   seenT: number
   fireT: number
   burst: number
-  weapon: 'rail' | 'mg'
+  weapon: BotWeapon
   strafe: number
   strafeT: number
   respawnAt: number
@@ -77,6 +85,10 @@ interface Bot {
   // ---- on a map (src/bots/nav.ts) ----
   fall: { v: number }
   grounded: boolean
+  /** highest point since it last stood on something (fall damage) */
+  peakY: number
+  /** sniper rounds left (0: the pistol) */
+  snAmmo: number
   path: number[] | null
   pathI: number
   /** a ladder climb or a jump-pad flight in progress */
@@ -130,6 +142,7 @@ class Bots {
     this.hook = {
       collect: (list) => this.remotes?.collectHitboxes(list),
       claims: (obj) => !!this.remotes?.byHitbox(obj),
+      yawOf: (obj) => this.remotes?.byHitbox(obj)?.yaw,
       fired: (_m, _e, hit) => this.hitBy(hit, WEAPONS.rail.damage, 'rail'),
       bullet: (w, _m, _e, hit, damage) => this.hitBy(hit, damage, w),
       exploded: (w, at) => this.splash(w, at),
@@ -140,7 +153,7 @@ class Bots {
       this.me.alive = false
       const killer = this.bots.find((b) => b.info.name === e.from)
       if (killer) killer.info.frags++
-      this.hud?.killFeed(e.from === 'yourself' ? 'You' : e.from, 'You', true)
+      this.hud?.killFeed(e.from === 'yourself' || e.from === 'fall' ? 'You' : e.from, 'You', true, e.from === 'fall' ? 'FALL' : undefined)
       this.refresh()
     })
     d.arsenal.health.on((e) => { if (e.t === 'respawn') this.me.alive = true })
@@ -225,7 +238,7 @@ class Bots {
       info, pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, target: new THREE.Vector3(),
       seenT: 0, fireT: 0, burst: 0, weapon: this.n % 2 ? 'rail' : 'mg', strafe: 1, strafeT: 0, respawnAt: 0,
       knock: new THREE.Vector3(),
-      fall: { v: 0 }, grounded: true, path: null, pathI: 0, trav: null, stuckT: 0, stuckAt: new THREE.Vector3(), stuckN: 0,
+      fall: { v: 0 }, grounded: true, peakY: 0, snAmmo: 0, path: null, pathI: 0, trav: null, stuckT: 0, stuckAt: new THREE.Vector3(), stuckN: 0,
       losT: 0, foe: null, lastSeen: null,
     }
     this.syncMap()
@@ -307,6 +320,12 @@ class Bots {
     b.info.alive = false
     b.info.deaths++
     b.respawnAt = performance.now() + RESPAWN * 1000
+    if (by === b) {
+      // its own fall: a death without a frag
+      this.hud?.killFeed(b.info.name, b.info.name, false, 'FALL')
+      this.refresh()
+      return
+    }
     if (by) {
       // a bot fragged another bot (on maps)
       by.info.frags++
@@ -316,9 +335,8 @@ class Bots {
       return
     }
     this.me.frags++
-    this.hud?.killFeed('You', b.info.name, true)
+    this.hud?.killFeed('You', b.info.name, true, WEAPONS[w]?.short ?? 'RAIL')
     this.hud?.message(`You fragged ${b.info.name}`)
-    void w
     this.refresh()
   }
 
@@ -401,7 +419,7 @@ class Bots {
       if (b.burst < 3) { b.fireT = 0.14; return }
       b.burst = 0
       b.fireT = 1.6 + Math.random() * 0.8
-    } else b.fireT = 2.4 + Math.random() * 1.2
+    } else b.fireT = b.weapon === 'sn' ? 3.4 + Math.random() * 1.4 : b.weapon === 'pi' ? 0.9 + Math.random() * 0.6 : 2.4 + Math.random() * 1.2
   }
 
   private shoot(b: Bot, dist: number) {
@@ -410,7 +428,7 @@ class Bots {
     if (!r) return
     const o = r.muzzle(_a)
     const speed = Math.hypot(player.velocity.x, player.velocity.z)
-    const chance = (ACCURACY[b.weapon] ?? 0.2) * THREE.MathUtils.clamp(1.2 - dist / 40, 0.3, 1) * (speed > 6 ? 0.5 : 1)
+    const chance = (ACCURACY[b.weapon] ?? 0.2) * THREE.MathUtils.clamp(1.2 - dist / (AIM_FALLOFF[b.weapon] ?? 40), 0.3, 1) * (speed > 6 ? 0.5 : 1)
     const hit = Math.random() < chance
     _b.copy(player.position).y += 1.1
     if (!hit) {
@@ -423,7 +441,9 @@ class Bots {
       if (_b.y < floor) _b.y = floor + 0.02
     }
     if (b.weapon === 'rail') this.remotes!.shot(b.info.id, o.toArray(), _b.toArray())
+    else if (b.weapon === 'sn') arsenal.remoteSniper(o, _b)
     else arsenal.remoteBullet(o, _b)
+    this.spend(b)
     if (hit && !arsenal.health.dead) {
       arsenal.health.damage(DAMAGE[b.weapon] ?? 5, b.info.name)
       weapon.effects.impact(_b, _c.subVectors(o, _b).normalize(), null)
@@ -515,6 +535,7 @@ class Bots {
       if (dd > bd) { bd = dd; best = s }
     }
     b.pos.copy(best.p)
+    b.peakY = b.pos.y
     b.vel.set(0, 0, 0)
     b.yaw = Math.PI - best.yaw
     b.seenT = 0
@@ -567,7 +588,7 @@ class Bots {
     if (b.losT <= 0) {
       b.losT = 0.2 + Math.random() * 0.05
       let best: Foe | null = null
-      let bd = SEE
+      let bd = b.weapon === 'sn' ? SEE * 2 : SEE
       _a.copy(b.pos).y += 1.5
       for (const f of this.foes(b)) {
         const d = f.pos.distanceTo(b.pos)
@@ -634,6 +655,7 @@ class Bots {
       b.knock.multiplyScalar(Math.exp(-dt * 4))
     }
     b.grounded = nav.move(b.pos, vx, vz, b.fall, dt)
+    this.fallCheck(b)
     this.takePickups(b)
 
     // stuck: no headway for a second → a new path; three times → back onto the graph
@@ -647,7 +669,7 @@ class Bots {
           b.path = null
           if (b.stuckN >= 3) {
             const k = nav.nearest(b.pos)
-            if (k >= 0) { const n = nav.nodes[k]; b.pos.set(n.x, n.y, n.z) }
+            if (k >= 0) { const n = nav.nodes[k]; b.pos.set(n.x, n.y, n.z); b.peakY = n.y }
             b.fall.v = 0
             b.stuckN = 0
             this.stats.unsticks++
@@ -670,7 +692,7 @@ class Bots {
       if (b.burst < 3) { b.fireT = 0.14; return }
       b.burst = 0
       b.fireT = 1.6 + Math.random() * 0.8
-    } else b.fireT = 2.4 + Math.random() * 1.2
+    } else b.fireT = b.weapon === 'sn' ? 3.4 + Math.random() * 1.4 : b.weapon === 'pi' ? 0.9 + Math.random() * 0.6 : 2.4 + Math.random() * 1.2
   }
 
   /** Where to go: health when hurt, the machinegun now and then, else anywhere it can get back from */
@@ -679,7 +701,7 @@ class Bots {
     const from = nav.nearest(b.pos)
     if (from < 0) { b.path = null; return }
     const avail = this.d.arsenal.pickups.list.filter((p) => !p.off && p.away <= 0 && p.root.visible)
-    const want = avail.filter((p) => (p.kind === 'health' && b.info.hp < 100) || (p.kind === 'weapon' && p.weapon === 'mg' && b.weapon === 'rail'))
+    const want = avail.filter((p) => (p.kind === 'health' && b.info.hp < 100) || (p.kind === 'weapon' && ((p.weapon === 'mg' && b.weapon === 'rail') || (p.weapon === 'sn' && (b.weapon === 'rail' || b.weapon === 'pi')))))
     const goals: number[] = []
     if (want.length && (b.info.hp < 60 || Math.random() < 0.35)) {
       want.sort((p, q) => p.pos.distanceToSquared(b.pos) - q.pos.distanceToSquared(b.pos))
@@ -735,19 +757,38 @@ class Bots {
     }
     if (tr.t >= tr.T) {
       b.pos.copy(tr.b)
+      b.peakY = b.pos.y
       b.trav = null
       b.grounded = true
       b.stuckAt.copy(b.pos)
     }
   }
 
-  /** Walking over a pickup takes it when it helps (health when hurt, the machinegun) */
+  /** A sniper bot spends a round; out of them it draws its pistol */
+  private spend(b: Bot) {
+    if (b.weapon !== 'sn') return
+    b.snAmmo--
+    if (b.snAmmo <= 0) b.weapon = 'pi'
+  }
+
+  /** A hard landing hurts a bot by the same rule as you (not in water; ladders and pads are travel) */
+  private fallCheck(b: Bot) {
+    if (!b.grounded) { b.peakY = Math.max(b.peakY, b.pos.y); return }
+    const drop = b.peakY - b.pos.y
+    b.peakY = b.pos.y
+    if (drop <= 0 || b.trav) return
+    const dmg = fallDamage(drop)
+    if (dmg > 0 && !inMapWater(this.mapRef?.water, b.pos)) this.hurt(b, dmg, 'rail', b)
+  }
+
+  /** Walking over a pickup takes it when it helps (health when hurt, the machinegun, the sniper) */
   private takePickups(b: Bot) {
     for (const p of this.d.arsenal.pickups.list as Pickup[]) {
       if (p.off || p.away > 0 || !p.root.visible) continue
       if (Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z) > 1.1 || Math.abs(b.pos.y - p.pos.y) > 1.2) continue
       if (p.kind === 'health' && b.info.hp < 100) b.info.hp = Math.min(100, b.info.hp + p.amount)
       else if (p.kind === 'weapon' && p.weapon === 'mg' && b.weapon !== 'mg') b.weapon = 'mg'
+      else if (p.kind === 'weapon' && p.weapon === 'sn' && (b.weapon === 'rail' || b.weapon === 'pi')) { b.weapon = 'sn'; b.snAmmo = BOT_SN_ROUNDS }
       else continue
       p.away = p.respawn
       p.root.visible = false
@@ -761,7 +802,7 @@ class Bots {
     if (!r) return
     const o = r.muzzle(_a)
     const speed = Math.hypot(t.vel.x, t.vel.z)
-    const chance = (ACCURACY[b.weapon] ?? 0.2) * THREE.MathUtils.clamp(1.2 - dist / 40, 0.3, 1) * (speed > 6 ? 0.5 : 1)
+    const chance = (ACCURACY[b.weapon] ?? 0.2) * THREE.MathUtils.clamp(1.2 - dist / (AIM_FALLOFF[b.weapon] ?? 40), 0.3, 1) * (speed > 6 ? 0.5 : 1)
     const hit = Math.random() < chance
     _b.copy(t.pos).y += 1.1
     if (!hit) {
@@ -769,7 +810,9 @@ class Bots {
       _b.add(_c)
     }
     if (b.weapon === 'rail') this.remotes!.shot(b.info.id, o.toArray(), _b.toArray())
+    else if (b.weapon === 'sn') this.d.arsenal.remoteSniper(o, _b)
     else this.d.arsenal.remoteBullet(o, _b)
+    this.spend(b)
     if (hit) this.hurt(t, DAMAGE[b.weapon] ?? 5, b.weapon, b)
   }
 }

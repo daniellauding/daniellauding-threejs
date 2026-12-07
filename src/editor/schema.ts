@@ -16,7 +16,7 @@ export function schemaSummary(): string {
     `Angles are degrees clockwise from north (0 faces north, 90 east). dir 'n'|'e'|'s'|'w' = rot 0/90/180/270.`,
     `Top level: format, version, id (a-z 0-9 -), name, description?, size [w,d] (d <= ${MAP_MAX_SIZE[1]}; w <= ${mapMaxWidth(MAP_MAX_SIZE[1])} at that depth, up to ${mapMaxWidth(24)} at d 24; 40x40 is a good default), atmosphere {sky, fog?, sun?}, palette? {key:'#rrggbb'},`,
     `  ground {surface, outside: surface|'hills'|'none'}, tiles? {cell (default 2), legend {char: surface}, rows [strings north->south, chars west->east, '.' = ground]},`,
-    `  pieces [], spawns [{team 'a'|'b'|'ffa', at [x,z], y?, yaw}], pickups? [{kind 'weapon'|'ammo'|'health', weapon? 'mg'|'rl'|'gr', at, y?, amount?, respawn?}],`,
+    `  pieces [], spawns [{team 'a'|'b'|'ffa', at [x,z], y?, yaw}], pickups? [{kind 'weapon'|'ammo'|'health', weapon? 'mg'|'rl'|'gr'|'sn', at, y?, amount?, respawn?}],`,
     `  horses? [{at, yaw?}], water? [{rect [x0,z0,x1,z1], top, bottom?}], kill? [{rect, y0, y1}], zones? [{name, rect}].`,
     `Surfaces: ${SURFACE_LIST.join(' ')}. Skies: ${SKY_LIST.join(' ')}. Colours: a palette key (${Object.keys(PALETTE).join(' ')}) or '#rrggbb'.`,
     `Every piece: type, at [x,z] (middle of its footprint), optional y (base height), rot or dir, color, id. Collision comes with the piece. Piece types with typical params:`,

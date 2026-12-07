@@ -6,7 +6,8 @@ import { withModel } from '../assets/catalog.ts'
  * Arena 1: a compact two-team arena, 40 × 40 m, for 1v1 / 2v2 (fine for a small FFA).
  * Team B starts north, team A south; the map is mirrored north ↔ south.
  *
- *   B base   spawn room behind a 3.5 m wall with three openings, a ledge (ladder)
+ *   B base   spawn room behind a 3.5 m wall with three openings, a sniper ledge (ladder)
+ *            with the sniper rifle and its ammo on it
  *   West     a lane past the hut (MG inside, windows north and south)
  *   Mid      a deck 3.1 m up on legs (rocket launcher), ramps east and west,
  *            jump pads from each side, spikes in the dead space under its edges
@@ -166,6 +167,9 @@ const map: MapDef = {
       { kind: 'ammo', weapon: 'mg', at: [11.4, -5.2] },
       { kind: 'ammo', weapon: 'rl', at: [-4.2, -9.6] },
       { kind: 'health', at: [-17.5, -18], y: 2.4 },
+      // the sniper ledge: the rifle and a box of rounds (ladder up at x −11)
+      { kind: 'weapon', weapon: 'sn', at: [-14, -18.1], y: 2.4, respawn: 30 },
+      { kind: 'ammo', weapon: 'sn', at: [-11.4, -18.6], y: 2.4, respawn: 20 },
       { kind: 'health', at: [12.5, -15.5] },
     ]),
     // down in the underpass, halfway

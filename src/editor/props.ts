@@ -50,7 +50,7 @@ const PIECE_FIELDS: Record<string, Field[]> = {
 
 const KIND_FIELDS: Record<string, Field[]> = {
   spawn: [f('team', 'select', { options: ['a', 'b', 'ffa'] }), f('at', 'xz'), f('y', 'num', { step: 0.1 }), f('yaw', 'num', { step: 15, hint: '° facing, clockwise from north' })],
-  pickup: [f('kind', 'select', { options: ['weapon', 'ammo', 'health'] }), f('weapon', 'select', { options: ['', 'mg', 'rl', 'gr'] }), f('at', 'xz'), f('y', 'num', { step: 0.1 }), f('amount', 'num'), f('respawn', 'num', { hint: 's' })],
+  pickup: [f('kind', 'select', { options: ['weapon', 'ammo', 'health'] }), f('weapon', 'select', { options: ['', 'mg', 'rl', 'gr', 'sn'] }), f('at', 'xz'), f('y', 'num', { step: 0.1 }), f('amount', 'num'), f('respawn', 'num', { hint: 's' })],
   horse: [f('at', 'xz'), f('yaw', 'num', { step: 15 })],
   water: [f('rect', 'rect', { hint: 'x0 z0 x1 z1' }), f('top', 'num', { step: 0.05 }), f('bottom', 'num', { step: 0.1 })],
   kill: [f('rect', 'rect'), f('y0', 'num', { step: 0.1 }), f('y1', 'num', { step: 0.1 })],

@@ -17,6 +17,9 @@ const ICONS: Record<WeaponId | 'health' | 'armor', string> = {
   mg: 'M2 11h18v-2h6v2h2v3h-2v1H14l-1 5h-4l1-5H2z M16 15h4v3h-4z',
   rl: 'M2 9h22l4 2v3l-4 2H2z M10 16h3v5h-3z M6 6h6v3H6z',
   gr: 'M15 9a7 7 0 1 1-0.01 0z M13 4h5v4h-5z M18 5h6v2h-6z',
+  sn: 'M1 14h19l2-1h7v2h-7l-2 1h-4l-3 4H9l1-4H1z M8 9h9v3H8z M10 12h2v1h-2z M14 12h2v1h-2z',
+  pi: 'M6 9h19v5H14l-1 2h-3l-1 6H4l2-8H6z M17 14h3v2h-3z',
+  kn: 'M3 17l14-7h9l-2 4H17L5 19z M17 10h2v4h-2z',
   health: 'M11 3h8v8h8v8h-8v8h-8v-8H3v-8h8z',
   armor: 'M15 3l11 4v7c0 7-5 11-11 14C9 25 4 21 4 14V7z',
 }
@@ -78,7 +81,7 @@ export class QuakeHud {
       const d = WEAPONS[id]
       const b = document.createElement('button')
       b.type = 'button'
-      b.className = 'q-slot'
+      b.className = d.optional ? 'q-slot q-opt' : 'q-slot'
       b.dataset.w = id
       b.setAttribute('aria-label', `${d.name} (${d.slot})`)
       const k = document.createElement('span')

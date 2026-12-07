@@ -63,7 +63,7 @@ for (const [w, key] of [['mg', 'Machinegun'], ['rl', 'Rocket launcher'], ['gr', 
   const r = await ev(`const p = A.pickups.list.find(p => p.kind === 'weapon' && p.weapon === '${w}'); G.player.position.set(p.pos.x, 0, p.pos.z); await wait(400); return { owned: A.owned.has('${w}'), cur: A.current, gone: !p.root.visible }`)
   check(`pickup: ${key} taken, in hand, pickup gone until it respawns`, r.owned && r.cur === w && r.gone, r)
 }
-check('HUD: four slots owned, ammo per weapon', await ev(`const s = [...document.querySelectorAll('.q-slot')].map(b => [b.dataset.w, b.classList.contains('owned'), b.querySelector('.q-n').textContent]); return s.every(x => x[1]) && s.find(x => x[0] === 'mg')[2] === String(A.mag.mg + A.reserve.mg)`))
+check('HUD: four slots owned, ammo per weapon', await ev(`const s = [...document.querySelectorAll('.q-slot')].filter(b => getComputedStyle(b).display !== 'none').map(b => [b.dataset.w, b.classList.contains('owned'), b.querySelector('.q-n').textContent]); return s.every(x => x[1]) && s.find(x => x[0] === 'mg')[2] === String(A.mag.mg + A.reserve.mg)`))
 await page.shot('w2-tp-grenade-arc')
 
 // ---- switching: keys, Q, gamepad hook, HUD tap

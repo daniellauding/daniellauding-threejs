@@ -1,0 +1,127 @@
+/* Sniper scope (src/weapon/scope.ts): black round vignette, duplex reticle, zoom and breath.
+   Above the canvas, under the hurt vignette and the HUD (they stay readable in the scope). */
+#sniper-scope {
+  --r: min(46vmin, 46vh);
+  position: fixed;
+  inset: 0;
+  z-index: 12;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  background:
+    radial-gradient(circle at 50% 50%, transparent 0 calc(var(--r) - 18px), rgba(0, 0, 0, 0.55) calc(var(--r) - 4px), #000 var(--r));
+  transition: opacity 0.08s, visibility 0s linear 0.08s;
+}
+#sniper-scope.on {
+  opacity: 1;
+  visibility: visible;
+  transition: opacity 0.08s;
+}
+/* the glass: a faint cool edge inside the ring */
+#sniper-scope::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(var(--r) * 2);
+  height: calc(var(--r) * 2);
+  margin: calc(var(--r) * -1) 0 0 calc(var(--r) * -1);
+  border-radius: 50%;
+  box-shadow: inset 0 0 calc(var(--r) * 0.18) rgba(20, 40, 60, 0.45);
+}
+#sniper-scope .sc-reticle {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: calc(var(--r) * 2);
+  height: calc(var(--r) * 2);
+  margin: calc(var(--r) * -1) 0 0 calc(var(--r) * -1);
+  overflow: visible;
+}
+#sniper-scope .sc-thick path {
+  stroke: #000;
+  stroke-width: 2.4;
+}
+#sniper-scope .sc-thin path {
+  stroke: #000;
+  stroke-width: 0.45;
+}
+#sniper-scope .sc-dots circle {
+  fill: #000;
+}
+#sniper-scope .sc-dot {
+  fill: #ff3b3b;
+}
+/* zoom and breath in the black beside the ring (landscape) or under it (portrait) */
+#sniper-scope .sc-info {
+  position: absolute;
+  left: calc(50% + var(--r) + 20px);
+  top: 50%;
+  transform: translateY(-50%);
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font: 700 12px/1 system-ui, -apple-system, sans-serif;
+  letter-spacing: 0.08em;
+  color: rgba(255, 255, 255, 0.85);
+  white-space: nowrap;
+}
+#sniper-scope .sc-name {
+  color: rgba(255, 255, 255, 0.55);
+}
+#sniper-scope .sc-zoom {
+  font-variant-numeric: tabular-nums;
+}
+#sniper-scope .sc-breath {
+  position: relative;
+  width: 56px;
+  height: 4px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.18);
+  overflow: hidden;
+}
+#sniper-scope .sc-breath i {
+  position: absolute;
+  inset: 0;
+  background: #6bc4ff;
+  transform-origin: left center;
+}
+#sniper-scope.holding .sc-breath i {
+  background: #fff;
+}
+#sniper-scope.tired .sc-breath i {
+  background: #ff6b6b;
+}
+/* in the scope the normal reticle is the scope's own */
+body.sniper-scoped #weapon-crosshair {
+  visibility: hidden;
+}
+/* sniper reticle outside the scope (hip fire): an open circle, wide = inaccurate */
+#weapon-crosshair[data-w="sn"]::before {
+  inset: auto;
+  left: 50%;
+  top: 50%;
+  margin: 0;
+  width: 30px;
+  height: 30px;
+  transform: translate(-50%, -50%);
+  background: none;
+  border: 1.5px dashed currentColor;
+  border-radius: 50%;
+}
+#weapon-crosshair[data-w="sn"]::after {
+  display: none;
+}
+@media (max-aspect-ratio: 1/1) {
+  #sniper-scope .sc-info {
+    left: 50%;
+    top: calc(50% + var(--r) + 16px);
+    transform: translateX(-50%);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  #sniper-scope,
+  #sniper-scope.on {
+    transition: none;
+  }
+}

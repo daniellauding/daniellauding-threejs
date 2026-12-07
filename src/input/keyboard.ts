@@ -6,6 +6,7 @@ import { canvas, camera, sceneObjects } from '../scene'
 import { addChatMessage, isChatActive } from '../ui/chat'
 import { isMenuOpen } from '../ui/menu'
 import { initPlayOverlay } from '../ui/playOverlay'
+import { aimHook } from './aimHook'
 
 // --- Camera (WoW-style: mouse always controls camera, not character) ---
 export const cam = {
@@ -328,6 +329,9 @@ const LOOK_AIM_RANGE = 6
  * only the free look on top, leaving the aim and body where they are.
  */
 export function turnView(right: number, down: number, target: 'yaw' | 'alt' = 'yaw') {
+  // a scope slows every look input (mouse, touch, stick) here, once
+  right *= aimHook.look
+  down *= aimHook.look
   if (target === 'alt') {
     altYawOffset -= right
     altPitchOffset = THREE.MathUtils.clamp(altPitchOffset - down, -FP_PITCH, FP_PITCH)

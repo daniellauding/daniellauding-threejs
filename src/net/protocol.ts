@@ -19,12 +19,16 @@ export const PROTOCOL_VERSION = 1
  * sends `f` in hello, the server answers with its own in welcome; the new
  * messages are only sent when both have it. 3 = map votes and room roles (`mapreq`,
  * `vote`, `admin`, `kick`, `rotation` from the client; `vote` and `room` from the server).
+ * 4 = the sniper rifle (`fire` with `w: 'sn'`, `head`), the pistol (`w: 'pi'`), the knife
+ * (`w: 'kn'`, `back`) and fall damage (`fall`).
  */
-export const PROTOCOL_FEATURES = 3
+export const PROTOCOL_FEATURES = 4
 /** Feature level that brings map rotation and teams */
 export const FEATURE_MAPS = 2
 /** Feature level that brings map votes, the host and admins */
 export const FEATURE_VOTES = 3
+/** Feature level that brings the sniper rifle and fall damage */
+export const FEATURE_SNIPER = 4
 /** A map vote lasts this long; a player may start one this often */
 export const VOTE_MS = 20000
 export const VOTE_COOLDOWN_MS = 60000
@@ -62,7 +66,36 @@ export const SPLASH: Record<'rl' | 'gr', { radius: number; damage: number; reach
 }
 /** Your own splash hurts you this much */
 export const SELF_SPLASH = 0.35
-export type KillWeapon = 'rail' | 'mg' | 'rl' | 'gr'
+export type KillWeapon = 'rail' | 'mg' | 'rl' | 'gr' | 'sn' | 'pi' | 'kn' | 'fall'
+/** Pistol (features 4; client: src/weapon/defs.ts) */
+export const PI_DAMAGE = 20
+export const PI_RANGE = 60
+export const PI_COOLDOWN_MS = 170
+export const PI_MAG = 12
+export const PI_RELOAD_MS = 1100
+/** Knife (features 4): a stab, and one in the back; how far apart the two may stand (m) */
+export const KN_DAMAGE = 50
+export const KN_BACK_DAMAGE = 200
+export const KN_RANGE = 2.1
+export const KN_COOLDOWN_MS = 500
+/** Sniper rifle (features 4; client: src/weapon/defs.ts): body / head damage, range, bolt, magazine */
+export const SN_DAMAGE = 80
+export const SN_HEAD_DAMAGE = 150
+export const SN_RANGE = 250
+export const SN_COOLDOWN_MS = 1250
+export const SN_MAG = 5
+export const SN_RELOAD_MS = 2600
+/**
+ * Fall damage (features 4; client: src/weapon/fall.ts): none below FALL_SAFE m, then
+ * linear FALL_MIN → FALL_MAX hp up to FALL_HARD m, and from FALL_DEADLY m on it kills
+ */
+export const FALL_SAFE = 4
+export const FALL_HARD = 12
+export const FALL_DEADLY = 14
+export const FALL_MIN = 10
+export const FALL_MAX = 100
+/** The most a client may report for one fall (a lethal fall) and how often (ms) */
+export const FALL_REPORT_GAP_MS = 400
 
 /** Player spawn points (ground level, away from the props in the middle) */
 export const SPAWNS: ReadonlyArray<readonly [number, number, number]> = [
@@ -70,7 +103,9 @@ export const SPAWNS: ReadonlyArray<readonly [number, number, number]> = [
   [22, 0, -2], [-22, 0, 0], [2, 0, 22], [0, 0, -26],
 ]
 
-type V3 = [number, number, number]
+export type V3 = [number, number, number]
+/** Hitscan and melee weapons that go as `fire` (mg: features 1; sn, pi, kn: features 4) */
+export type FireWeapon = 'mg' | 'sn' | 'pi' | 'kn'
 
 /** A player's state as it goes on the wire (compact keys) */
 export interface Snapshot {
@@ -128,8 +163,10 @@ export type ClientMsg =
   | { t: 'shot'; o: V3; e: V3; hit?: string }
   | { t: 'chat'; text: string }
   | { t: 'ping'; c: number; rtt?: number }
-  /** weapons 2: a machinegun bullet (like shot, smaller damage) */
-  | { t: 'fire'; w: 'mg'; o: V3; e: V3; hit?: string }
+  /** weapons 2: a machinegun bullet (like shot, smaller damage); features 4: a sniper round (`head`: the client saw a head hit) */
+  | { t: 'fire'; w: FireWeapon; o: V3; e: V3; hit?: string; head?: boolean; back?: boolean }
+  /** features 4: I landed from a fall and it cost this much (FALL_*; the server caps and rate-limits it) */
+  | { t: 'fall'; hp: number }
   /** weapons 2: a rocket/grenade left the muzzle (relayed so others see it fly) */
   | { t: 'proj'; w: 'rl' | 'gr'; o: V3; v: V3 }
   /** weapons 2: one of my rockets/grenades went off here (the server works out the splash) */
@@ -165,7 +202,7 @@ export type ServerMsg =
   | { t: 'shot'; id: string; o: V3; e: V3 }
   | { t: 'hp'; id: string; hp: number; by: string }
   | { t: 'kill'; killer: string; victim: string; weapon: KillWeapon }
-  | { t: 'fire'; id: string; w: 'mg'; o: V3; e: V3 }
+  | { t: 'fire'; id: string; w: FireWeapon; o: V3; e: V3 }
   | { t: 'proj'; id: string; w: 'rl' | 'gr'; o: V3; v: V3 }
   | { t: 'boom'; id: string; w: 'rl' | 'gr'; p: V3 }
   | { t: 'respawn'; id: string; p: V3; yaw: number }
@@ -245,11 +282,15 @@ export function parseClientMsg(raw: string): ClientMsg | null {
     case 'ping':
       return { t: 'ping', c: num(o.c, 0, 1e15), rtt: o.rtt === undefined ? undefined : num(o.rtt, 0, 1e5) }
     case 'fire':
-      if (o.w !== 'mg') return null
+      if (o.w !== 'mg' && o.w !== 'sn' && o.w !== 'pi' && o.w !== 'kn') return null
       return {
-        t: 'fire', w: 'mg', o: v3(o.o, 1000), e: v3(o.e, 1000),
+        t: 'fire', w: o.w, o: v3(o.o, 1000), e: v3(o.e, 1000),
         hit: typeof o.hit === 'string' ? o.hit.slice(0, 64) : undefined,
+        ...(o.w === 'sn' && o.head === true ? { head: true } : {}),
+        ...(o.w === 'kn' && o.back === true ? { back: true } : {}),
       }
+    case 'fall':
+      return { t: 'fall', hp: Math.round(num(o.hp, 0, FALL_MAX)) }
     case 'proj':
       if (o.w !== 'rl' && o.w !== 'gr') return null
       return { t: 'proj', w: o.w, o: v3(o.o, 1000), v: v3(o.v, 60) }

@@ -48,7 +48,7 @@ Server → client
 | `state` | `time, list: [id, Snapshot][]` | 15 Hz, everyone's latest snapshot in one frame |
 | `shot` | `id, o, e` | relayed to everyone but the shooter |
 | `fire` / `proj` / `boom` | `id` + the client's fields | relayed to everyone but the shooter (draw tracers, flying projectiles, the blast; push yourself away from it) |
-| `hp` / `kill` | `id, hp, by` / `killer, victim, weapon` (`rail`, `mg`, `rl`, `gr`) | a hit the server accepted |
+| `hp` / `kill` | `id, hp, by` / `killer, victim, weapon` (`rail`, `mg`, `rl`, `gr`; features 4: `sn`, `pi`, `kn`, `fall`) | a hit the server accepted |
 | `respawn` | `id, p, yaw` | 2 s after a death, at the spawn point farthest from the living |
 | `score` | `players: {id, frags, deaths, ping}[], top` | 1 Hz and right after a frag |
 | `chat` / `sys` | `id, name, text` / `text` | chat, joins, leaves |
@@ -60,7 +60,7 @@ Snapshot: `p` feet position, `v` velocity, `y` body yaw, `pt` aim pitch, `a` ani
 
 ### Weapons 2 (additive, still v1)
 
-`PROTOCOL_FEATURES` (now 3, see "Votes" and "Maps" below) goes in `hello.f` and comes back in `welcome.f`. Old clients
+`PROTOCOL_FEATURES` (now 4, see "Sniper", "Votes" and "Maps" below) goes in `hello.f` and comes back in `welcome.f`. Old clients
 and servers ignore the new messages, so nothing breaks either way; a client only sends
 `fire`/`proj`/`boom` when the server said `f ≥ 1` (otherwise the other weapons are local only).
 
@@ -73,6 +73,21 @@ and servers ignore the new messages, so nothing breaks either way; a client only
   linearly; your own splash × 0.35. Dying from your own splash is a death without a frag.
 - Knockback stays client-side (movement is the client's): each client pushes itself away
   from a `boom` it sees.
+
+### Sniper, pistol, knife, falls (features 4, additive, still v1)
+
+| t | dir | fields | when |
+|---|---|---|---|
+| `fire` | C→S | `w: 'sn'`, `o`, `e`, `hit?`, `head?` | a sniper round: bolt ≥ 1 s apart, magazine 5 (refilled by a 2.3 s pause), 250 m; 80, a head hit 150 when the line passes the head (1.6 m; crouched 1.0, prone 0.35) closer than the shins |
+| `fire` | C→S | `w: 'pi'`, `o`, `e`, `hit?` | a pistol round: ≥ 119 ms apart, magazine 12 (1 s pause), 60 m, 20 |
+| `fire` | C→S | `w: 'kn'`, `o`, `e`, `hit?`, `back?` | a stab: ≥ 400 ms apart; the two within 2.1 m + 1.2 m + lag; 50, or 200 when the victim's body yaw faces away from the attacker |
+| `fall` | C→S | `hp` (0–100) | a landing that hurt (the client measures it, src/weapon/fall.ts); ≥ 400 ms apart; a death from it is a death without a frag |
+| `fire` | S→C | `w: 'sn' \| 'pi' \| 'kn'` | relayed like the machinegun (a sniper slug and trail, a pistol tracer; a stab draws nothing) |
+| `kill` | S→C | `weapon: 'sn' \| 'pi' \| 'kn' \| 'fall'` | kill feed SNIPER / PISTOL / KNIFE / FALL |
+
+With an older server (f < 4) a sniper round goes as a railgun `shot` (100, 120 m); pistol and knife
+hits and falls stay local. Remote players still show the railgun model in their hands (the snapshot
+has no weapon id yet).
 
 ### Votes, host, admins (features 3, additive, still v1)
 

@@ -23,6 +23,7 @@ import { switchEnvironment, envState } from './environment'
 import { registerProp, propFor } from './props'
 import { Weapon } from './weapon'
 import { Arsenal } from './weapon/arsenal'
+import { damageables, onHit } from './weapon/damage'
 import { initTps, tpsApi } from './tps'
 import { multiplayerHost } from './net/enabled'
 import { MAPS, initMaps, switchMap, leaveMap, currentMap, onMapChange, mapCommand, mapDebug, loadMapDef } from './maps'
@@ -222,12 +223,14 @@ async function equipCarrier(): Promise<boolean> {
   return true
 }
 
-// --- Weapons 2: slots 1–4, hands, physics by material, health, pickups, HUD ---
+// --- Weapons 2: slots 1–7, hands, physics by material, health, pickups, fall damage, HUD ---
 const arsenal = new Arsenal({
   weapon, character, interactions, player,
   equip: equipCarrier,
   say: (m) => addChatMessage(m, 'system-msg'),
   onHurt: () => tpsApi.damage(),
+  // fall damage: a horse, a vehicle or a chair takes the landing
+  carried: () => interactionState.isRiding || interactionState.isSitting || tpsApi.mount.mounted,
 })
 weapon.arsenal = arsenal
 actionHooks.nextWeapon = () => arsenal.cycle(1)
@@ -388,7 +391,7 @@ document.addEventListener('keyup', tabScore(false))
 
 // --- Test hook (?test=1): read-only access for the screenshot/QA scripts ---
 if (new URLSearchParams(location.search).has('test')) {
-  ;(window as unknown as { __game: unknown }).__game = { THREE, scene, camera, player, character, interactions, interactionState, handleInteraction, throwHeld, cam, keys, props, toggleFpsMode, weapon, tps: tpsApi, arsenal, bots, renderer, maps: { switchMap, currentMap, loadDef: loadMapDef, debug: mapDebug } }
+  ;(window as unknown as { __game: unknown }).__game = { THREE, scene, camera, player, character, interactions, interactionState, handleInteraction, throwHeld, cam, keys, props, toggleFpsMode, weapon, tps: tpsApi, arsenal, bots, renderer, maps: { switchMap, currentMap, loadDef: loadMapDef, debug: mapDebug }, damage: { damageables, onHit } }
 }
 
 // --- Start the game loop ---

@@ -10,6 +10,7 @@
  */
 
 import { MAP_ANCHOR_XYZ, MAP_LARGE_MAX } from './shared.ts'
+import { parseEnv } from '../env/themes.ts'
 import { WORLD_RADIUS } from '../net/protocol.ts'
 
 export const MAP_FORMAT = 'gubbe-map'
@@ -255,6 +256,12 @@ export interface MapDef {
   border?: { color?: string }
   /** v2, opt-in: mountains far outside the map (no collision, not in the fog) */
   backdrop?: { mountains?: number; distance?: number; height?: number; color?: string; seed?: number }
+  /**
+   * Opt-in, any version: the map's own time of day and weather, what a player on
+   * "Auto" sees (src/env/themes.ts): e.g. 'night', 'snow', 'dusk+rain'. Unset: the
+   * map's sky as it is, clear weather. Visual only (the server ignores it)
+   */
+  env?: string
 }
 
 /** Loose checks for hand/AI-written maps: returns problems, empty when fine */
@@ -267,6 +274,7 @@ export function validateMap(m: MapDef): string[] {
   if (v2only.length && m.version !== MAP_VERSION_LATEST) out.push(`${v2only.join(', ')} need version 2`)
   if (m.extent !== undefined && m.extent !== 'arena' && m.extent !== 'large') out.push(`extent must be 'arena' or 'large'`)
   if (m.terrain && m.underground) out.push('terrain and underground do not go together (yet)')
+  if (m.env !== undefined && !parseEnv(m.env)) out.push(`env: '${m.env}' is not a time and/or weather (e.g. 'night', 'snow', 'dusk+rain')`)
   if (!/^[a-z0-9-]{1,32}$/.test(m.id)) out.push('id: lower-case letters, digits and -')
   const [w, d] = m.size ?? [0, 0]
   if (!(w > 0 && d > 0)) out.push('size must be two positive numbers [x, z]')

@@ -277,6 +277,34 @@ const hud = await ev(`const p = jeepA(); await getIn(p); const s = p.horse.veh; 
 check('HUD: driving shows the condition of the jeep (amber when smoking); hidden on foot', hud.shown && hud.label === 'JEEP' && hud.smoke && hud.now === '40' && hud.hiddenOut, hud)
 await page.screenshot({ path: path.join(OUT, '10-hud.png') }).catch(() => {})
 
+// ---------- 11. every weapon, through the shared hit hook (src/weapon/damage.ts), once ----------
+const every = await ev(`const p = quadA(); const s = p.horse.veh; if (G.tps.mount.mounted) { G.handleInteraction(); await frames(4) }
+  const body = p.horse.root.children.find((c) => c.isMesh) ?? p.horse.root
+  const dir = new T.Vector3(0, 0, -1)
+  const heard = []; const stop = G.damage.onHit((e) => heard.push(e.weapon + ':' + e.kind))
+  const out = {}
+  // the arsenal's one ray path (MG, pistol, sniper, knife all end here)
+  for (const w of ['mg', 'pi', 'sn', 'kn']) {
+    s.hp = s.max; s.burning = false; s.hurtBy.length = 0
+    G.arsenal['resolveHit']({ object: body, point: p.horse.root.position.clone(), distance: 5 }, dir, 20, 0, w)
+    out[w] = s.max - s.hp
+  }
+  // an own rocket: one splash (vehicleHits.splash), not a second one through the damageables
+  s.hp = s.max; s.burning = false
+  const at = p.horse.root.position.clone(); at.y += 0.9; at.x += 2
+  G.player.position.set(at.x + 30, at.y, at.z) // out of the blast
+  G.arsenal.explode('rl', at, true)
+  out.ownRocket = Math.round(s.max - s.hp)
+  s.hp = s.max; s.burning = false
+  G.arsenal.explode('rl', at, false)
+  out.otherRocket = Math.round(s.max - s.hp)
+  s.hp = s.max; s.burning = false; s.hurtBy.length = 0
+  stop()
+  out.heard = heard.filter((h) => h.endsWith(':damageable')).length
+  return out`)
+check('every weapon: MG, pistol, sniper and knife hits hurt a vehicle exactly once (20 each), onHit hears them', every.mg === 20 && every.pi === 20 && every.sn === 20 && every.kn === 20 && every.heard >= 4, every)
+check('every weapon: an own rocket hurts it as much as someone else\'s (one splash, not two)', every.ownRocket > 0 && every.ownRocket === every.otherRocket, every)
+
 // ---------- multiplayer tag ----------
 const tag = await ev(`const p = jeepA(); await getIn(p); const s = p.horse.veh
   const tags = {}

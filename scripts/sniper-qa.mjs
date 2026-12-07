@@ -164,9 +164,10 @@ if (want('arena')) await section('arena: first person and the scope', async () =
     s.breath = 1; s['tired'] = 0; G.player.isProne = true; await game(0.3); const prone = await amp(1.5); G.player.isProne = false; await game(0.3)
     return { stand: +stand.toFixed(5), breath: +breath.toFixed(5), holding, prone: +prone.toFixed(5) }`)
   check('scope: the sight sways a little; Shift holds the breath (much steadier); prone steadier', sway.stand > 0.001 && sway.stand < 0.012 && sway.holding && sway.breath < sway.stand * 0.4 && sway.prone < sway.stand * 0.6, sway)
-  const zoom = await ev(`window.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true })); await game(0.4); const a = +G.camera.fov.toFixed(1); const z2 = document.querySelector('#sniper-scope .sc-zoom').textContent
-    window.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true })); await game(0.4); const b = +G.camera.fov.toFixed(1)
-    return { zoomIn: a, z2, zoomOut: b, stillFps: G.cam.distance === 0 && !G.cam.thirdPerson }`)
+  // on the canvas, where the camera's own wheel zoom listens (first person keeps the orbit distance: thirdPerson is the flag)
+  const zoom = await ev(`const C = G.renderer.domElement; C.dispatchEvent(new WheelEvent('wheel', { deltaY: -100, bubbles: true, cancelable: true })); await game(0.4); const a = +G.camera.fov.toFixed(1); const z2 = document.querySelector('#sniper-scope .sc-zoom').textContent
+    C.dispatchEvent(new WheelEvent('wheel', { deltaY: 100, bubbles: true, cancelable: true })); await game(0.4); const b = +G.camera.fov.toFixed(1)
+    return { zoomIn: a, z2, zoomOut: b, stillFps: !G.cam.thirdPerson }`)
   check('scope: the wheel steps the zoom 14° ↔ 7° (×8 ↔ ×16) and does not leave first person', Math.abs(zoom.zoomIn - 7) < 0.5 && zoom.z2 === '×16' && Math.abs(zoom.zoomOut - 14) < 0.6 && zoom.stillFps, zoom)
   const out = await ev(`await aim(false); await game(0.3); return { on: AR.scope.on, fov: +G.camera.fov.toFixed(1), vm: G.weapon.models.viewGroup.visible, overlay: getComputedStyle(document.getElementById('sniper-scope')).visibility }`)
   check('scope off when the aim is let go: FOV back to 90, viewmodel back', !out.on && Math.abs(out.fov - 90) < 1 && out.vm && out.overlay === 'hidden', out)

@@ -498,8 +498,6 @@ function apply() {
   quiet = true
   const atmo = captureAtmosphere()
   quiet = false
-  // the snapshot keeps the fog object itself: write into a copy so the base stays clean
-  if (scene.fog) scene.fog = scene.fog.clone()
   base = { atmo, fillI: fillLight.intensity, rimI: rimLight.intensity, skyTint: (sky.material as THREE.MeshBasicMaterial).color.clone() }
   const w = WEATHER[resolved.weather]
   U.uSnow.value = w.snow
@@ -510,6 +508,8 @@ function apply() {
   setHaze(w.minDensity > 0)
   setFall(resolved.weather === 'rain' || resolved.weather === 'storm' || resolved.weather === 'snow' ? resolved.weather : null)
   if (isUntouched(resolved)) { setStars(0); setVignette(0); return }
+  // the snapshot keeps the fog object itself: write into a copy so the base stays clean
+  if (scene.fog) scene.fog = scene.fog.clone()
   look = computeLook(base)
   writeLook(look)
   applied = true

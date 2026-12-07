@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import { camera, collidables } from '../scene'
 import { mapHooks } from '../maps/hooks'
 import type { Interactable } from '../interactable'
-import { cam, isFpsMode } from '../input/keyboard'
+import { cam, isFpsMode, relaxAltLook, viewHooks } from '../input/keyboard'
 
 /**
  * Camera rig on top of the WoW orbit (src/input/keyboard.ts `cam`): the orbit
@@ -40,6 +40,8 @@ export interface RigInput {
   /** Eye height above the feet (stance: 1.7 / 0.9 / 0.4; on the mount higher) */
   eyeHeight: number
   altYaw: number
+  /** Alt free look up/down (up positive) */
+  altPitch: number
   holdingRifle: boolean
   aiming: boolean
   sprinting: boolean
@@ -65,7 +67,14 @@ export const rig = {
   arm: 5,
   armMax: 5,
   armBlocked: false,
+  /** Where the crosshair aims from and along: the view without the Alt free look */
+  aimFrom: new THREE.Vector3(),
+  aimDir: new THREE.Vector3(0, 0, -1),
 }
+
+const TP_PITCH_MIN = -Math.PI / 6
+const TP_PITCH_MAX = Math.PI / 2.2
+const FP_PITCH = THREE.MathUtils.degToRad(85)
 
 const UP = new THREE.Vector3(0, 1, 0)
 const _right = new THREE.Vector3()
@@ -100,8 +109,32 @@ function castArm(origin: THREE.Vector3, dir: THREE.Vector3, max: number) {
 }
 
 let lastNear = 0.1
+/** Pivot lift above the orbit (the camera sits a little above what it looks at) */
+const pivotLift = () => rig.pivotH * (0.5 - 0.4 * rig.shoulder) + rig.mount * 0.5
+const orbitDist = (distance: number) => distance * THREE.MathUtils.lerp(1, 0.6, rig.ads) + rig.mount * 2.4
+
+/** Third-person camera offset from the pivot for an orbit yaw/pitch (front view mirrors it) */
+function orbitOffset(out: THREE.Vector3, yaw: number, pitch: number, dist: number) {
+  const sign = cam.frontView ? -1 : 1
+  return out.set(
+    sign * Math.sin(yaw) * Math.cos(pitch) * dist,
+    Math.sin(pitch) * dist + pivotLift(),
+    sign * Math.cos(yaw) * Math.cos(pitch) * dist,
+  )
+}
+
+// A mode switch keeps the view direction (src/input/keyboard.ts)
+let tpViewPitch: number | null = null
+viewHooks.thirdPersonViewPitch = () => tpViewPitch
+viewHooks.orbitPitchFor = (viewPitch, distance) => {
+  // the camera looks down -offset: solve sin(p) d + lift = -tan(v) cos(p) d for p
+  const d = Math.max(orbitDist(distance), 0.1)
+  const s = THREE.MathUtils.clamp(-pivotLift() * Math.cos(viewPitch) / d, -1, 1)
+  return Math.asin(s) - viewPitch
+}
 
 export function updateCamera(dt: number, p: RigInput) {
+  relaxAltLook(dt)
   const firstPerson = !cam.thirdPerson
   rig.fp = THREE.MathUtils.clamp(rig.fp + (firstPerson ? dt : -dt) / BLEND_TIME, 0, 1)
   const fp = rig.fp * rig.fp * (3 - 2 * rig.fp)
@@ -128,20 +161,17 @@ export function updateCamera(dt: number, p: RigInput) {
   // --- third person
   cam.currentDistance += (cam.distance - cam.currentDistance) * 5 * dt
   rig.pivotH = approach(rig.pivotH, p.eyeHeight, 10, dt)
-  const sign = cam.frontView ? -1 : 1
   const yaw = cam.yaw + p.altYaw
+  const tpPitch = THREE.MathUtils.clamp(cam.pitch - p.altPitch, TP_PITCH_MIN, TP_PITCH_MAX)
+  const fpPitch = THREE.MathUtils.clamp(cam.pitch + p.altPitch, -FP_PITCH, FP_PITCH)
   _right.set(Math.cos(cam.yaw), 0, -Math.sin(cam.yaw))
   // shoulder: near/mid range, or the rifle in hand; never in front view
   const near01 = 1 - smoothstep(SHOULDER_NEAR, SHOULDER_FAR, cam.currentDistance)
   const wantShoulder = cam.frontView ? 0 : Math.max(near01, p.holdingRifle ? 1 : 0)
   rig.shoulder = approach(rig.shoulder, wantShoulder, 6, dt)
   const sh = rig.shoulder
-  const dist = cam.currentDistance * THREE.MathUtils.lerp(1, 0.6, rig.ads) + rig.mount * 2.4
-  _offset.set(
-    sign * Math.sin(yaw) * Math.cos(cam.pitch) * dist,
-    Math.sin(cam.pitch) * dist + rig.pivotH * (0.5 - 0.4 * sh) + rig.mount * 0.5,
-    sign * Math.cos(yaw) * Math.cos(cam.pitch) * dist,
-  )
+  const dist = orbitDist(cam.currentDistance)
+  orbitOffset(_offset, yaw, tpPitch, dist)
   _look.copy(p.feet)
   _look.y += rig.pivotH + 0.15 * sh
   _look.addScaledVector(_right, (SHOULDER + 0.07 * rig.ads) * sh)
@@ -162,7 +192,7 @@ export function updateCamera(dt: number, p: RigInput) {
   _fpPos.y += p.eyeHeight + p.bob
   _fpPos.x += -Math.sin(fpsYaw) * 0.15
   _fpPos.z += -Math.cos(fpsYaw) * 0.15
-  _fpDir.set(-Math.sin(fpsYaw) * Math.cos(cam.pitch), Math.sin(cam.pitch), -Math.cos(fpsYaw) * Math.cos(cam.pitch))
+  _fpDir.set(-Math.sin(fpsYaw) * Math.cos(fpPitch), Math.sin(fpPitch), -Math.cos(fpsYaw) * Math.cos(fpPitch))
 
   if (fp >= 0.999) {
     camera.position.copy(_fpPos)
@@ -179,6 +209,27 @@ export function updateCamera(dt: number, p: RigInput) {
     camera.position.lerpVectors(_tpPos, _fpPos, fp)
     camera.quaternion.slerpQuaternions(_tpQ, _fpQ, fp)
   }
+  // what the third-person view looks along (for a switch into first person)
+  tpViewPitch = p.altYaw === 0 && p.altPitch === 0 && !cam.frontView ? -Math.asin(THREE.MathUtils.clamp(_dir.y, -1, 1)) : null
+
+  // the crosshair ignores the Alt free look: aim from the view he would have without it
+  if (p.altYaw === 0 && p.altPitch === 0) {
+    camera.getWorldPosition(rig.aimFrom)
+    camera.getWorldDirection(rig.aimDir)
+  } else if (fp > 0.5) {
+    rig.aimFrom.copy(p.feet)
+    rig.aimFrom.y += p.eyeHeight + p.bob
+    rig.aimFrom.x += -Math.sin(cam.yaw) * 0.15
+    rig.aimFrom.z += -Math.cos(cam.yaw) * 0.15
+    rig.aimDir.set(-Math.sin(cam.yaw) * Math.cos(cam.pitch), Math.sin(cam.pitch), -Math.cos(cam.yaw) * Math.cos(cam.pitch))
+  } else {
+    orbitOffset(rig.aimDir, cam.yaw, cam.pitch, dist).normalize()
+    rig.aimFrom.copy(p.feet)
+    rig.aimFrom.y += rig.pivotH + 0.15 * sh
+    rig.aimFrom.addScaledVector(_right, (SHOULDER + 0.07 * rig.ads) * sh).addScaledVector(rig.aimDir, rig.arm)
+    rig.aimDir.negate()
+  }
+
   // hide his body only once the camera is (nearly) inside his head
   return isFpsMode() && rig.fp > 0.5
 }

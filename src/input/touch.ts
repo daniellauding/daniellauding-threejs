@@ -1,6 +1,6 @@
 import { canvas } from '../scene'
 import { openChat } from '../ui/chat'
-import { keys, cam, zoomBy, isFpsMode } from './keyboard'
+import { keys, cam, zoomBy, isFpsMode, turnView } from './keyboard'
 
 // --- On-screen controls (work with touch AND mouse) ---
 export const joystick = { x: 0, y: 0, active: false, touchId: -1 }
@@ -129,9 +129,8 @@ export function initTouch() {
         const sensitivity = 0.004
         const dx = touch.clientX - lookTouch.lastX
         const dy = touch.clientY - lookTouch.lastY
-        cam.yaw -= dx * sensitivity
-        cam.pitch += dy * sensitivity
-        cam.pitch = Math.max(-Math.PI / 6, Math.min(Math.PI / 2.2, cam.pitch))
+        // the same turn as the mouse (swipe down tilts the view down in first person too)
+        turnView(dx * sensitivity, dy * sensitivity)
         lookTouch.lastX = touch.clientX
         lookTouch.lastY = touch.clientY
       }

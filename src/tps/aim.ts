@@ -1,9 +1,10 @@
 import * as THREE from 'three'
-import { camera, collidables } from '../scene'
+import { collidables } from '../scene'
 import { mapHooks } from '../maps/hooks'
 import type { Interactable } from '../interactable'
 import { rotateWorld } from '../me/ik'
 import { motion } from './state'
+import { rig } from './camera'
 
 /**
  * Aim: the world point under the screen centre (what the shot hits), and the
@@ -36,9 +37,9 @@ const _chest = new THREE.Vector3()
  * camera and him).
  */
 export function updateAimPoint(skipNear: number) {
-  camera.updateMatrixWorld()
-  _ray.origin.setFromMatrixPosition(camera.matrixWorld)
-  camera.getWorldDirection(_ray.direction)
+  // the view without the Alt free look (src/tps/camera.ts), so looking around does not move the aim
+  _ray.origin.copy(rig.aimFrom)
+  _ray.direction.copy(rig.aimDir)
   let best = AIM_FAR
   for (const c of collidables) {
     const it = c.obj.userData.skipWhenActive as Interactable | undefined

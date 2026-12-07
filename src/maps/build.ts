@@ -3,6 +3,8 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import { type MapDef, type PickupSpot, type Team, type Rect, validateMap } from './format'
 import { Kit, buildPiece, reseed, rnd, type PadVol, type TrapVol, type LadderVol } from './kit'
 import { SURFACES, materials, mapPalette, waterMaterial, type MatKey } from './palette'
+import { buildUnderground, cutHoles, shadeUnderground } from './underground'
+import { below, type Below } from './shared.ts'
 
 /**
  * MapDef → a group of merged meshes (one per material) and plain lists the
@@ -27,6 +29,8 @@ export interface BuiltMap {
   zones: Array<{ name: string; box: THREE.Box3 }>
   /** Where players are kept (world xz) */
   bounds: THREE.Box3
+  /** v2: the level below ground (null: the floor is y = 0 everywhere) */
+  below: Below | null
   centre: THREE.Vector3
   stats: { triangles: number; meshes: number; colliders: number }
   dispose(): void
@@ -45,11 +49,15 @@ export function buildMap(def: MapDef, anchor: THREE.Vector3): BuiltMap {
   const pal = mapPalette(def)
   const kit = new Kit(toWorld, pal)
   const [W, D] = def.size
+  // v2 underground: the ground (and tiles, and the terrain under the map) get holes over open rooms
+  const ug = below(def)
+  const holed: Array<[THREE.BufferGeometry, boolean]> = []
 
   // --- ground: the floor of the playable square, 2 m cells (a faint checker from the jitter)
   const g = SURFACES[def.ground.surface]
   kit.begin(0, 0, 0, 0)
-  kit.add(g.mat, new THREE.PlaneGeometry(W, D, Math.max(1, Math.round(W / 2)), Math.max(1, Math.round(D / 2))).rotateX(-Math.PI / 2), kit.color(undefined, g.color), undefined, { floor: true, jitter: 0.035 })
+  const groundGeo = kit.add(g.mat, new THREE.PlaneGeometry(W, D, Math.max(1, Math.round(W / 2)), Math.max(1, Math.round(D / 2))).rotateX(-Math.PI / 2), kit.color(undefined, g.color), undefined, { floor: true, jitter: 0.035 })
+  holed.push([groundGeo, false])
 
   // --- outside: hills or a flat surface to the horizon (players never get there)
   const outside = def.ground.outside ?? 'hills'
@@ -69,7 +77,7 @@ export function buildMap(def: MapDef, anchor: THREE.Vector3): BuiltMap {
       pos.setY(i, y)
     }
     const os = hills ? SURFACES.grass : SURFACES[outside as keyof typeof SURFACES]
-    kit.add(os.mat, plane, kit.color(undefined, os.color).multiplyScalar(0.9), undefined, { floor: true, jitter: 0.06 })
+    holed.push([kit.add(os.mat, plane, kit.color(undefined, os.color).multiplyScalar(0.9), undefined, { floor: true, jitter: 0.06 }), true])
   }
 
   // --- tiles drawn as text
@@ -85,13 +93,20 @@ export function buildMap(def: MapDef, anchor: THREE.Vector3): BuiltMap {
         const z = (j - rows.length / 2 + 0.5) * cell
         const sf = SURFACES[s]
         kit.begin(x, 0, z, 0)
-        kit.add(sf.mat, new THREE.PlaneGeometry(cell, cell).rotateX(-Math.PI / 2), kit.color(undefined, sf.color).multiplyScalar(0.95 + rnd() * 0.1), new THREE.Matrix4().makeTranslation(0, 0.012, 0), { floor: true, jitter: 0.02 })
+        holed.push([kit.add(sf.mat, new THREE.PlaneGeometry(cell, cell).rotateX(-Math.PI / 2), kit.color(undefined, sf.color).multiplyScalar(0.95 + rnd() * 0.1), new THREE.Matrix4().makeTranslation(0, 0.012, 0), { floor: true, jitter: 0.02 }), false])
       }
     })
   }
 
   // --- pieces
   for (const p of def.pieces) buildPiece(kit, p, w)
+
+  // --- v2: below ground (rooms, walls, ceilings, lamps), holes in the ground, darker down there
+  const under = ug ? buildUnderground(kit, def) : null
+  if (under) {
+    for (const [geo, all] of holed) cutHoles(geo, anchor, under.below, all)
+    shadeUnderground(kit.geos.values(), anchor.y, def.underground?.shade ?? 0.55)
+  }
 
   // --- meshes: one per material (floors on their own: they only receive shadows)
   const mats = materials()
@@ -127,6 +142,8 @@ export function buildMap(def: MapDef, anchor: THREE.Vector3): BuiltMap {
     triangles += geo.getAttribute('position').count / 3
   }
 
+  for (const light of under?.lights ?? []) group.add(light)
+
   // --- water
   let waterMat: THREE.ShaderMaterial | null = null
   const water = (def.water ?? []).map((v) => {
@@ -153,7 +170,7 @@ export function buildMap(def: MapDef, anchor: THREE.Vector3): BuiltMap {
 
   return {
     def, group, colliders: kit.colliders, hitMeshes, pads: kit.pads, traps: kit.traps, ladders: kit.ladders,
-    water, waterMat, kill, spawns, pickups, horses, zones, bounds, centre: anchor.clone(),
+    water, waterMat, kill, spawns, pickups, horses, zones, bounds, below: under?.below ?? null, centre: anchor.clone(),
     stats: { triangles: Math.round(triangles), meshes: group.children.length, colliders: kit.colliders.length },
     dispose() {
       group.traverse((o) => { if ((o as THREE.Mesh).isMesh) (o as THREE.Mesh).geometry.dispose() })

@@ -223,10 +223,14 @@ export class RemotePlayer {
   speed = 0
 
 
-  constructor(info: PlayerInfo, factory: AvatarFactory, scene: THREE.Scene, tags: HTMLElement) {
+  /** the character it is drawn as (a team colour on team maps) */
+  readonly look: string
+
+  constructor(info: PlayerInfo, factory: AvatarFactory, scene: THREE.Scene, tags: HTMLElement, look?: string) {
     this.info = info
     this.factory = factory
-    const { root, model } = factory.create(info.character)
+    this.look = look ?? info.character
+    const { root, model } = factory.create(this.look)
     this.root = root
     this.model = model
     this.mixer = new THREE.AnimationMixer(model)
@@ -250,6 +254,7 @@ export class RemotePlayer {
     this.tag = document.createElement('div')
     this.tag.className = 'mp-tag'
     this.tag.textContent = info.name
+    if (info.team) this.tag.classList.add(`team-${info.team}`)
     tags.appendChild(this.tag)
 
   }
@@ -442,6 +447,11 @@ export class RemotePlayer {
     this.tag.classList.toggle('dead', !this.info.alive)
   }
 
+  /** The room's host or an admin: a crown on the tag */
+  setCrown(on: boolean) {
+    this.tag.classList.toggle('host', on)
+  }
+
   rename(name: string) {
     this.info.name = name
     this.tag.textContent = name
@@ -476,9 +486,20 @@ export class RemotePlayers {
     this.tags = tags
   }
 
-  add(info: PlayerInfo) {
+  /** look: draw them as another character (team colours); default their own */
+  add(info: PlayerInfo, look?: string) {
     if (info.spectator || this.map.has(info.id)) return
-    this.map.set(info.id, new RemotePlayer(info, this.factory, this.scene, this.tags))
+    this.map.set(info.id, new RemotePlayer(info, this.factory, this.scene, this.tags, look))
+  }
+
+  /** Team maps: draw a player in another look (rebuilt; it reappears with the next snapshot) */
+  restyle(info: PlayerInfo, look: string) {
+    const r = this.map.get(info.id)
+    if (r && r.look === look && r.tag.classList.contains(`team-${info.team}`) === !!info.team) return
+    const at = r ? { p: r.pos.toArray() as [number, number, number], yaw: r.yaw } : null
+    this.remove(info.id)
+    this.add(info, look)
+    if (at && r?.root.visible) this.map.get(info.id)?.teleport(at.p, at.yaw)
   }
 
   remove(id: string) {

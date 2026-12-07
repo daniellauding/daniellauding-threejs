@@ -14,6 +14,7 @@ import { mapHooks } from './hooks'
 import type { MapDef } from './format'
 import { buildMap, type BuiltMap } from './build'
 import { SKIES, materials } from './palette'
+import { MAP_ANCHOR_XYZ } from './shared.ts'
 
 /**
  * A loaded map: puts it in the world, parks the playground (hidden, its pickups
@@ -41,7 +42,7 @@ export interface MapDeps {
  * props, range, pickups and horses, and inside WORLD_RADIUS (95 m, also the
  * server's bound) for a map of up to 50 × 50 m.
  */
-export const MAP_ANCHOR = new THREE.Vector3(0, 0, -62)
+export const MAP_ANCHOR = new THREE.Vector3(...MAP_ANCHOR_XYZ)
 
 /** Player radius against map boxes, what he steps up without jumping, how far he sticks going down */
 const R = 0.4
@@ -90,11 +91,12 @@ export function current() {
   return active?.map ?? null
 }
 
-/** Spawn points for (re)spawning: a random one, or the first of a team */
-export function pickSpawn(team?: string) {
+/** Spawn points for (re)spawning: a random one, or the first of a team (`any`: a random one of the team's) */
+export function pickSpawn(team?: string, any = false) {
   if (!active) return null
   const list = active.map.spawns.filter((s) => !team || s.team === team)
-  const s = (list.length ? list : active.map.spawns)[team ? 0 : Math.floor(Math.random() * active.map.spawns.length)]
+  const from = list.length ? list : active.map.spawns
+  const s = from[team && !any ? 0 : Math.floor(Math.random() * from.length)]
   // map yaw: degrees clockwise from north → the model's facing (0 faces +z)
   return { p: s.p.clone(), yaw: Math.PI - s.yaw }
 }
@@ -161,7 +163,11 @@ export async function load(def: MapDef) {
   active = { map, pickups, horses, hidden, parkedPickups, atmosphere }
   envState.currentMap = def.id
   mapHooks.step = step
-  deps.arsenal.spawnHook = () => pickSpawn()
+  mapHooks.active = map
+  const under = map.below
+  mapHooks.floorAt = under ? (x, y, z) => under.floorAt(x - MAP_ANCHOR.x, y - MAP_ANCHOR.y, z - MAP_ANCHOR.z) + MAP_ANCHOR.y : null
+  // offline respawns: anywhere on the map (your team's side on a team map with bots)
+  deps.arsenal.spawnHook = () => pickSpawn(mapHooks.localTeam ?? undefined, true)
   respawnAt(pickSpawn('a') ?? pickSpawn()!)
   return map
 }
@@ -185,6 +191,8 @@ export function unload() {
   active = null
   mapHooks.step = null
   mapHooks.hitMeshes = []
+  mapHooks.active = null
+  mapHooks.floorAt = null
   deps.arsenal.spawnHook = null
   const mount = deps.mount()
   if (mount.mounted) mount.dismount('')
@@ -214,7 +222,7 @@ function hurt(amount: number, from: string) {
     // multiplayer: the server owns hp; a trap sends him back to a spawn instead
     if (mapState.mpTrapCooldown > 0) return
     mapState.mpTrapCooldown = 1
-    const s = pickSpawn()
+    const s = pickSpawn(mapHooks.localTeam ?? undefined, true)
     if (s) respawnAt(s)
     deps.say('* The trap got you')
     return
@@ -245,6 +253,7 @@ function step(player: PlayerState, dt: number, ownsPosition: boolean) {
 
   const p = player.position
   const v = player.velocity
+  if (mapHooks.paused) { mapState.lastX = p.x; mapState.lastY = p.y; mapState.lastZ = p.z; return }
   if (ownsPosition) { mapState.lastX = p.x; mapState.lastY = p.y; mapState.lastZ = p.z; return } // mantling: it moves him itself
 
   const prevY = mapState.lastY
@@ -318,7 +327,8 @@ function step(player: PlayerState, dt: number, ownsPosition: boolean) {
       p.x += (tx - fx) / n
       p.z += (tz - fz) / n
       p.y += dy
-      if (p.y < 0) p.y = 0
+      const fl = m.below ? m.below.floorAt(p.x - MAP_ANCHOR.x, p.y - MAP_ANCHOR.y, p.z - MAP_ANCHOR.z) + MAP_ANCHOR.y : 0
+      if (p.y < fl) p.y = fl
     }
     if (v.y <= 0 && !mapState.onLadder) {
       const reach = p.y - dy + STEP

@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { camera, collidables } from '../scene'
+import { mapHooks } from '../maps/hooks'
 import type { Interactable } from '../interactable'
 import { cam, isFpsMode } from '../input/keyboard'
 
@@ -153,7 +154,7 @@ export function updateCamera(dt: number, p: RigInput) {
   if (rig.armMax < rig.arm) rig.arm = rig.armMax
   else rig.arm = approach(rig.arm, rig.armMax, 5, dt)
   _tpPos.copy(_look).addScaledVector(_dir, rig.arm)
-  _tpPos.y = Math.max(0.3, _tpPos.y)
+  _tpPos.y = Math.max((mapHooks.floorAt?.(_tpPos.x, _look.y - rig.pivotH, _tpPos.z) ?? 0) + 0.3, _tpPos.y)
 
   // --- first person (eye, gentle gait bob on the mount)
   const fpsYaw = yaw

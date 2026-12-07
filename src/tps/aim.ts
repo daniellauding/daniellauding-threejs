@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import { camera, collidables } from '../scene'
+import { mapHooks } from '../maps/hooks'
 import type { Interactable } from '../interactable'
 import { rotateWorld } from '../me/ik'
 import { motion } from './state'
@@ -46,10 +47,11 @@ export function updateAimPoint(skipNear: number) {
     const d = _hit.distanceTo(_ray.origin)
     if (d > skipNear && d < best) best = d
   }
-  // floor
+  // floor (y = 0; not over a hole in a map's ground, nor seen from below it)
   if (_ray.direction.y < -1e-4) {
     const d = -_ray.origin.y / _ray.direction.y
-    if (d > skipNear && d < best) best = d
+    const hole = mapHooks.floorAt && d > 0 && mapHooks.floorAt(_ray.origin.x + _ray.direction.x * d, 0, _ray.origin.z + _ray.direction.z * d) < -0.01
+    if (d > skipNear && d < best && !hole) best = d
   }
   motion.aimPoint.copy(_ray.origin).addScaledVector(_ray.direction, best)
   return motion.aimPoint

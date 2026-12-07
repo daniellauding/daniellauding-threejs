@@ -22,8 +22,20 @@ export const CHARACTERS: CharacterDef[] = [
   { id: 'daniel-blue', label: 'Blue', swatch: '#3d7fd9', tint: { hoodie: 0x3d7fd9, trousers: 0x1d2a44 } },
 ]
 
+/**
+ * Team colours on team maps (src/maps palette teamA / teamB): everyone on a team
+ * is drawn in its colour, whatever they picked. Not in the lobby's picker.
+ */
+export const TEAM_LOOKS: CharacterDef[] = [
+  { id: 'team-a', label: 'Orange', swatch: '#e0773d', tint: { hoodie: 0xe0773d, trousers: 0x2b2622 } },
+  { id: 'team-b', label: 'Blue', swatch: '#3d8fe0', tint: { hoodie: 0x3d8fe0, trousers: 0x1d2a44 } },
+]
+
+/** The look a player is drawn with: the team's on team maps, else their own pick */
+export const lookFor = (character: string, team?: 'a' | 'b' | null) => (team ? `team-${team}` : character)
+
 export function characterDef(id: string): CharacterDef {
-  return CHARACTERS.find((c) => c.id === id) ?? CHARACTERS[0]
+  return CHARACTERS.find((c) => c.id === id) ?? TEAM_LOOKS.find((c) => c.id === id) ?? CHARACTERS[0]
 }
 
 /**

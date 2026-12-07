@@ -11,6 +11,12 @@ import { AvatarFactory, RemotePlayers } from '../net/remote'
 import { SPAWNS, type PlayerInfo, type Snapshot } from '../net/protocol'
 import { WEAPONS, type WeaponId } from '../weapon/defs'
 import { WORLD_RADIUS } from '../constants'
+import { mapHooks } from '../maps/hooks'
+import type { BuiltMap } from '../maps/build'
+import { mapMode } from '../maps/shared.ts'
+import { lookFor } from '../net/characters'
+import type { Pickup } from '../weapon/pickups'
+import { navFor, type MapNav } from './nav'
 
 /**
  * Bots for testing, offline and easy: a colour variant of the character with a
@@ -18,6 +24,13 @@ import { WORLD_RADIUS } from '../constants'
  * round you once they have seen you for about a second, and shoot slowly and
  * badly (railgun or machinegun). Your shots, rockets and grenades hurt them;
  * they die, respawn, and show in the kill feed, corner and scoreboard (hold ` or P).
+ *
+ * On a map (src/maps) they play the map: they spawn on its spawns, walk its
+ * navigation graph (src/bots/nav.ts: floors, stairs, ramps, ladders, jump pads,
+ * the underground), only see you with nothing solid between, pick up health
+ * and the machinegun, and fight each other too. On team maps they take sides
+ * (the first bot is on the other team, the next on yours, …), wear the team's
+ * colour, and nobody hurts their own team.
  *
  * Multiplayer: not started there (the weapon's shot hook belongs to the network
  * session). Hook for later: `hostBots` – a host could run this same brain and
@@ -61,7 +74,23 @@ interface Bot {
   strafeT: number
   respawnAt: number
   knock: THREE.Vector3
+  // ---- on a map (src/bots/nav.ts) ----
+  fall: { v: number }
+  grounded: boolean
+  path: number[] | null
+  pathI: number
+  /** a ladder climb or a jump-pad flight in progress */
+  trav: null | { kind: 'ladder' | 'pad'; a: THREE.Vector3; b: THREE.Vector3; t: number; T: number; pad?: number }
+  stuckT: number
+  stuckAt: THREE.Vector3
+  stuckN: number
+  losT: number
+  foe: Foe | null
+  lastSeen: THREE.Vector3 | null
 }
+
+/** Someone a bot can fight on a map: you, or another bot */
+interface Foe { bot: Bot | null; pos: THREE.Vector3 }
 
 const _a = new THREE.Vector3()
 const _b = new THREE.Vector3()
@@ -87,6 +116,14 @@ class Bots {
   private n = 0
   private prev = new THREE.Vector3()
   private running = false
+  // ---- on a map ----
+  private mapRef: BuiltMap | null = null
+  private nav: MapNav | null = null
+  private mode: 'ffa' | 'teams' = 'ffa'
+  private meFoe: Foe = { bot: null, pos: new THREE.Vector3() }
+  /** QA: peaceful bots only walk (navigation checks); stats */
+  readonly debug = { peaceful: false }
+  readonly stats = { unsticks: 0, repaths: 0, pickups: 0, pads: 0, ladders: 0, botFrags: 0 }
 
   constructor(d: BotDeps) {
     this.d = d
@@ -113,6 +150,36 @@ class Bots {
 
   get list() {
     return this.bots
+  }
+
+  /** QA: the navigation graph of the map they are on (null on the playground) */
+  get navGraph() {
+    return this.nav
+  }
+
+  /**
+   * QA: run the bots' brains for `seconds` of game time in fixed steps, without
+   * drawing (a slow machine draws a frame a second; the walking is what is tested).
+   * Returns each bot's track, sampled every `sample` s: [x, y, z, on a ladder/pad]
+   */
+  simulate(seconds: number, dt = 1 / 30, sample = 0.5) {
+    this.syncMap()
+    const tracks: Array<Array<[number, number, number, boolean]>> = this.bots.map(() => [])
+    const t0 = performance.now()
+    let next = 0
+    for (let t = 0; t <= seconds; t += dt) {
+      const now = t0 + t * 1000
+      for (const b of this.bots) {
+        if (this.nav) this.thinkMap(b, dt, now)
+        else this.think(b, dt, now)
+      }
+      if (t >= next) {
+        next += sample
+        this.bots.forEach((b, i) => tracks[i].push([b.pos.x, b.pos.y, b.pos.z, !!b.trav]))
+      }
+    }
+    for (const b of this.bots) this.remotes?.map.get(b.info.id)?.teleport([b.pos.x, this.nav ? b.pos.y : 0, b.pos.z], b.yaw)
+    return tracks
   }
 
   command(cmd: string) {
@@ -153,10 +220,14 @@ class Bots {
       info, pos: new THREE.Vector3(), vel: new THREE.Vector3(), yaw: 0, pitch: 0, target: new THREE.Vector3(),
       seenT: 0, fireT: 0, burst: 0, weapon: this.n % 2 ? 'rail' : 'mg', strafe: 1, strafeT: 0, respawnAt: 0,
       knock: new THREE.Vector3(),
+      fall: { v: 0 }, grounded: true, path: null, pathI: 0, trav: null, stuckT: 0, stuckAt: new THREE.Vector3(), stuckN: 0,
+      losT: 0, foe: null, lastSeen: null,
     }
+    this.syncMap()
+    if (this.mode === 'teams') info.team = this.bots.filter((x) => x.info.team === 'b').length <= this.bots.filter((x) => x.info.team === 'a').length ? 'b' : 'a'
     this.spawnAt(b)
     this.bots.push(b)
-    this.remotes!.add(info)
+    this.remotes!.add(info, lookFor(info.character, info.team))
     this.d.weapon.shotHook = this.hook
     this.d.say(`* ${info.name} joined (${b.weapon === 'rail' ? 'railgun' : 'machinegun'}, easy)`)
     this.refresh()
@@ -173,6 +244,7 @@ class Bots {
   }
 
   private spawnAt(b: Bot) {
+    if (this.nav) { this.spawnOnMap(b); return }
     // the spawn point farthest from the player
     const p = this.d.player.position
     let best = SPAWNS[0]
@@ -199,14 +271,19 @@ class Bots {
   private hitBy(hit: THREE.Object3D | null, damage: number, w: WeaponId) {
     const r = hit ? this.remotes?.byHitbox(hit) : undefined
     const b = r ? this.bots.find((x) => x.info.id === r.info.id) : undefined
-    if (b) this.hurt(b, damage, w)
+    if (b && !this.friendly(b)) this.hurt(b, damage, w)
+  }
+
+  /** On a team map: on your team (you cannot hurt them, they do not shoot you) */
+  private friendly(b: Bot) {
+    return this.mode === 'teams' && b.info.team === 'a'
   }
 
   private splash(w: WeaponId, at: THREE.Vector3) {
     const s = WEAPONS[w].splash
     if (!s) return
     for (const b of this.bots) {
-      if (!b.info.alive) continue
+      if (!b.info.alive || this.friendly(b)) continue
       _a.copy(b.pos).y += 0.9
       const dd = _a.distanceTo(at)
       if (dd > s.radius) continue
@@ -217,7 +294,7 @@ class Bots {
     }
   }
 
-  private hurt(b: Bot, damage: number, w: WeaponId) {
+  private hurt(b: Bot, damage: number, w: WeaponId, by?: Bot) {
     if (!b.info.alive) return
     b.info.hp = Math.max(0, b.info.hp - damage)
     b.seenT = Math.max(b.seenT, REACTION * 0.6) // shot at: turns to you quicker
@@ -225,6 +302,14 @@ class Bots {
     b.info.alive = false
     b.info.deaths++
     b.respawnAt = performance.now() + RESPAWN * 1000
+    if (by) {
+      // a bot fragged another bot (on maps)
+      by.info.frags++
+      this.stats.botFrags++
+      this.hud?.killFeed(by.info.name, b.info.name, false, WEAPONS[w]?.short ?? 'RAIL')
+      this.refresh()
+      return
+    }
     this.me.frags++
     this.hud?.killFeed('You', b.info.name, true)
     this.hud?.message(`You fragged ${b.info.name}`)
@@ -240,9 +325,11 @@ class Bots {
     const dt = Math.min((now - this.last) / 1000, 0.1)
     this.last = now
     const { player } = this.d
+    this.syncMap()
     const list: Array<[string, Snapshot]> = []
     for (const b of this.bots) {
-      this.think(b, dt, now)
+      if (this.nav) this.thinkMap(b, dt, now)
+      else this.think(b, dt, now)
       list.push([b.info.id, this.snapshot(b)])
     }
     const remotes = this.remotes!
@@ -327,7 +414,8 @@ class Bots {
       _b.add(_c)
       _c.subVectors(_b, o).multiplyScalar(1.6)
       _b.copy(o).add(_c)
-      if (_b.y < 0) _b.y = 0.02
+      const floor = mapHooks.floorAt?.(_b.x, _b.y, _b.z) ?? 0
+      if (_b.y < floor) _b.y = floor + 0.02
     }
     if (b.weapon === 'rail') this.remotes!.shot(b.info.id, o.toArray(), _b.toArray())
     else arsenal.remoteBullet(o, _b)
@@ -339,12 +427,13 @@ class Bots {
 
   private snapshot(b: Bot): Snapshot {
     const sp = Math.hypot(b.vel.x, b.vel.z)
+    const onMap = !!this.nav
     return {
-      p: [b.pos.x, 0, b.pos.z],
+      p: [b.pos.x, onMap ? b.pos.y : 0, b.pos.z],
       v: [b.vel.x, 0, b.vel.z],
       y: b.yaw,
       pt: b.pitch,
-      a: sp > 0.6 ? 'walk' : 'idle',
+      a: onMap && !b.grounded && !b.trav ? 'jump' : sp > 0.6 ? 'walk' : 'idle',
       w: b.info.alive ? (b.seenT > REACTION ? 2 : 1) : 0,
       m: '',
     }
@@ -359,14 +448,309 @@ class Bots {
     if (!this.hud) return
     const corner = document.getElementById('mp-corner')
     if (corner) corner.style.display = this.bots.length ? '' : 'none'
-    this.hud.setCorner(this.players(), SELF, true)
-    if (this.hud.scoreOpen) this.hud.renderScore(this.players(), [], SELF)
+    this.hud.setCorner(this.players(), SELF, true, { mode: this.mode })
+    if (this.hud.scoreOpen) this.hud.renderScore(this.players(), [], SELF, { mode: this.mode })
   }
 
   private onKey(e: KeyboardEvent, down: boolean) {
     if (!this.hud || !this.bots.length || isChatActive()) return
     if (e.code !== 'Backquote' && e.code !== 'KeyP') return
-    if (down && !e.repeat) this.hud.renderScore(this.players(), [], SELF)
+    if (down && !e.repeat) this.hud.renderScore(this.players(), [], SELF, { mode: this.mode })
     this.hud.showScore(down)
+  }
+
+  // =====================================================================
+  // On a map (src/maps): spawns, navigation graph, teams, pickups
+  // =====================================================================
+
+  /** Follow the loaded map: a new map means a new graph, teams and spawns for everyone */
+  private syncMap() {
+    const active = mapHooks.active
+    if (active === this.mapRef) return
+    this.mapRef = active
+    this.nav = active ? navFor(active) : null
+    this.mode = active ? mapMode(active.def) : 'ffa'
+    this.me.team = this.mode === 'teams' ? 'a' : undefined
+    mapHooks.localTeam = this.mode === 'teams' ? 'a' : null
+    this.bots.forEach((b, i) => {
+      b.info.team = this.mode === 'teams' ? (i % 2 === 0 ? 'b' : 'a') : undefined
+      this.remotes?.restyle(b.info, lookFor(b.info.character, b.info.team))
+      b.info.alive = true
+      b.info.hp = 100
+      this.spawnAt(b)
+      this.remotes?.map.get(b.info.id)?.teleport([b.pos.x, this.nav ? b.pos.y : 0, b.pos.z], b.yaw)
+    })
+    this.refresh()
+  }
+
+  private spawnOnMap(b: Bot) {
+    const m = this.mapRef!
+    const own = this.mode === 'teams' ? m.spawns.filter((s) => s.team === b.info.team) : m.spawns
+    const list = own.length ? own : m.spawns
+    // the spawn farthest from you (a little random)
+    const p = this.d.player.position
+    let best = list[0]
+    let bd = -1
+    for (const s of list) {
+      const dd = Math.hypot(s.p.x - p.x, s.p.z - p.z) + Math.random() * 6
+      if (dd > bd) { bd = dd; best = s }
+    }
+    b.pos.copy(best.p)
+    b.vel.set(0, 0, 0)
+    b.yaw = Math.PI - best.yaw
+    b.seenT = 0
+    b.fireT = 1 + Math.random()
+    b.fall.v = 0
+    b.grounded = true
+    b.path = null
+    b.trav = null
+    b.foe = null
+    b.lastSeen = null
+    b.stuckT = 0
+    b.stuckN = 0
+    b.stuckAt.copy(b.pos)
+  }
+
+  /** Everyone a bot may fight here */
+  private foes(b: Bot) {
+    const out: Foe[] = []
+    if (!this.debug.peaceful) {
+      if (!this.d.arsenal.health.dead && !(this.mode === 'teams' && b.info.team === 'a')) {
+        this.meFoe.pos.copy(this.d.player.position)
+        out.push(this.meFoe)
+      }
+      for (const o of this.bots) {
+        if (o === b || !o.info.alive) continue
+        if (this.mode === 'teams' && o.info.team === b.info.team) continue
+        out.push({ bot: o, pos: o.pos })
+      }
+    }
+    return out
+  }
+
+  private thinkMap(b: Bot, dt: number, now: number) {
+    const nav = this.nav!
+    if (!b.info.alive) {
+      b.vel.set(0, 0, 0)
+      if (now >= b.respawnAt) {
+        b.info.alive = true
+        b.info.hp = 100
+        this.spawnAt(b)
+        this.remotes?.map.get(b.info.id)?.teleport([b.pos.x, b.pos.y, b.pos.z], b.yaw)
+      }
+      return
+    }
+    // a ladder or a jump pad: on rails until it is over
+    if (b.trav) { this.travel(b, dt); this.takePickups(b); return }
+
+    // who it sees (a few times a second): the nearest foe with nothing solid in between
+    b.losT -= dt
+    if (b.losT <= 0) {
+      b.losT = 0.2 + Math.random() * 0.05
+      let best: Foe | null = null
+      let bd = SEE
+      _a.copy(b.pos).y += 1.5
+      for (const f of this.foes(b)) {
+        const d = f.pos.distanceTo(b.pos)
+        if (d >= bd) continue
+        _c.copy(f.pos).y += 1.2
+        if (!nav.los(_a, _c)) continue
+        best = f
+        bd = d
+      }
+      if (best) b.lastSeen = (b.lastSeen ?? new THREE.Vector3()).copy(best.pos)
+      else if (b.foe?.bot && !b.foe.bot.info.alive) b.lastSeen = null
+      b.foe = best
+    }
+    const foe = b.foe && (b.foe.bot ? b.foe.bot.info.alive : !this.d.arsenal.health.dead) ? b.foe : null
+    if (foe === this.meFoe) this.meFoe.pos.copy(this.d.player.position)
+    b.seenT = foe ? b.seenT + dt : Math.max(0, b.seenT - dt * 2)
+    const fighting = !!foe && b.seenT > 0.3
+
+    let vx = 0, vz = 0
+    if (fighting) {
+      // strafe round them at a distance (walls still stop it)
+      _a.subVectors(foe!.pos, b.pos).setY(0)
+      const dist = Math.max(_a.length(), 1e-3)
+      b.strafeT -= dt
+      if (b.strafeT <= 0) { b.strafe = Math.random() < 0.5 ? -1 : 1; b.strafeT = 1.2 + Math.random() * 1.8 }
+      _a.divideScalar(dist)
+      _b.set(_a.z * b.strafe, 0, -_a.x * b.strafe).multiplyScalar(0.8)
+      _b.addScaledVector(_a, THREE.MathUtils.clamp((dist - KEEP) / 4, -1, 1))
+      if (_b.lengthSq() > 1) _b.normalize()
+      b.vel.lerp(_c.copy(_b).multiplyScalar(WALK * 0.8), Math.min(1, dt * 4))
+      vx = b.vel.x; vz = b.vel.z
+      b.yaw = Math.atan2(_a.x, _a.z)
+      b.pitch = Math.atan2(foe!.pos.y - b.pos.y + 0.2, dist)
+      b.path = null
+    } else {
+      if (!b.path || b.pathI >= b.path.length) this.chooseGoal(b)
+      const path = b.path
+      if (path && b.pathI < path.length) {
+        const prev = path[b.pathI - 1]
+        const next = nav.nodes[path[b.pathI]]
+        const e = prev !== undefined ? nav.edge(prev, path[b.pathI]) : null
+        const pn = prev !== undefined ? nav.nodes[prev] : null
+        // at the foot of a ladder / on a pad: go on rails
+        if (e && pn && (e.kind === 'ladder' || e.kind === 'pad') && Math.hypot(b.pos.x - pn.x, b.pos.z - pn.z) < 0.7 && Math.abs(b.pos.y - pn.y) < 0.6) {
+          this.startTravel(b, e, pn, next)
+          b.pathI++
+          return
+        }
+        _b.set(next.x - b.pos.x, 0, next.z - b.pos.z)
+        const d = _b.length()
+        if (d < 0.35 && Math.abs(next.y - b.pos.y) < 0.8) b.pathI++
+        else {
+          _b.divideScalar(Math.max(d, 1e-3))
+          b.vel.lerp(_c.copy(_b).multiplyScalar(WALK), Math.min(1, dt * 6))
+          vx = b.vel.x; vz = b.vel.z
+        }
+      } else b.vel.multiplyScalar(Math.exp(-dt * 6))
+      if (b.vel.lengthSq() > 0.2) b.yaw = Math.atan2(b.vel.x, b.vel.z)
+      b.pitch = 0
+    }
+    // a blast pushes them about
+    if (b.knock.lengthSq() > 0.01) {
+      vx += b.knock.x; vz += b.knock.z
+      b.knock.multiplyScalar(Math.exp(-dt * 4))
+    }
+    b.grounded = nav.move(b.pos, vx, vz, b.fall, dt)
+    this.takePickups(b)
+
+    // stuck: no headway for a second → a new path; three times → back onto the graph
+    if (!fighting && b.path) {
+      b.stuckT += dt
+      if (b.stuckT >= 1) {
+        b.stuckT = 0
+        if (b.pos.distanceTo(b.stuckAt) < 0.3) {
+          b.stuckN++
+          this.stats.repaths++
+          b.path = null
+          if (b.stuckN >= 3) {
+            const k = nav.nearest(b.pos)
+            if (k >= 0) { const n = nav.nodes[k]; b.pos.set(n.x, n.y, n.z) }
+            b.fall.v = 0
+            b.stuckN = 0
+            this.stats.unsticks++
+            this.remotes?.map.get(b.info.id)?.teleport([b.pos.x, b.pos.y, b.pos.z], b.yaw)
+          }
+        } else b.stuckN = 0
+        b.stuckAt.copy(b.pos)
+      }
+    } else { b.stuckT = 0; b.stuckAt.copy(b.pos) }
+
+    // shooting: after a slow reaction, a shot every couple of seconds (bursts of 3 for the machinegun)
+    if (!fighting || b.seenT < REACTION) return
+    b.fireT -= dt
+    if (b.fireT > 0) return
+    const dist = foe!.pos.distanceTo(b.pos)
+    if (foe === this.meFoe) this.shoot(b, dist)
+    else this.shootBot(b, foe!.bot!, dist)
+    if (b.weapon === 'mg') {
+      b.burst++
+      if (b.burst < 3) { b.fireT = 0.14; return }
+      b.burst = 0
+      b.fireT = 1.6 + Math.random() * 0.8
+    } else b.fireT = 2.4 + Math.random() * 1.2
+  }
+
+  /** Where to go: health when hurt, the machinegun now and then, else anywhere it can get back from */
+  private chooseGoal(b: Bot) {
+    const nav = this.nav!
+    const from = nav.nearest(b.pos)
+    if (from < 0) { b.path = null; return }
+    const avail = this.d.arsenal.pickups.list.filter((p) => !p.off && p.away <= 0 && p.root.visible)
+    const want = avail.filter((p) => (p.kind === 'health' && b.info.hp < 100) || (p.kind === 'weapon' && p.weapon === 'mg' && b.weapon === 'rail'))
+    const goals: number[] = []
+    if (want.length && (b.info.hp < 60 || Math.random() < 0.35)) {
+      want.sort((p, q) => p.pos.distanceToSquared(b.pos) - q.pos.distanceToSquared(b.pos))
+      for (const p of want.slice(0, 2)) { const k = nav.nearestTo(p.pos.x, p.pos.y, p.pos.z, 1.2, 0.6, true); if (k >= 0) goals.push(k) }
+    }
+    for (let i = 0; i < 4; i++) goals.push(nav.randomGood())
+    for (const g of goals) {
+      if (g < 0 || g === from) continue
+      const n = nav.nodes[g]
+      if (Math.hypot(n.x - b.pos.x, n.z - b.pos.z) < 4 && goals.indexOf(g) >= goals.length - 4) continue
+      const path = nav.path(from, g)
+      if (path && path.length > 1) { b.path = path; b.pathI = 1; return }
+    }
+    b.path = null
+  }
+
+  private startTravel(b: Bot, e: { kind: string; pad?: number; t?: number }, from: { x: number; y: number; z: number }, to: { x: number; y: number; z: number }) {
+    const a = new THREE.Vector3(from.x, from.y, from.z)
+    const z = new THREE.Vector3(to.x, to.y, to.z)
+    if (e.kind === 'pad' && e.pad !== undefined) {
+      const pad = this.nav!.map.pads[e.pad]
+      b.trav = { kind: 'pad', a: pad.pos.clone(), b: z, t: 0, T: e.t ?? 1, pad: e.pad }
+      this.stats.pads++
+    } else {
+      b.trav = { kind: 'ladder', a, b: z, t: 0, T: Math.abs(z.y - a.y) / 2.6 + 0.5 }
+      this.stats.ladders++
+    }
+    b.vel.set(0, 0, 0)
+    b.fall.v = 0
+  }
+
+  private travel(b: Bot, dt: number) {
+    const tr = b.trav!
+    tr.t += dt
+    const k = Math.min(1, tr.t / tr.T)
+    if (tr.kind === 'pad') {
+      const pad = this.nav!.map.pads[tr.pad!]
+      const t = Math.min(tr.t, tr.T)
+      b.pos.set(pad.pos.x + pad.vel.x * t, pad.pos.y + pad.vel.y * t - 10 * t * t, pad.pos.z + pad.vel.z * t)
+      b.vel.set(pad.vel.x, 0, pad.vel.z)
+      b.yaw = Math.atan2(pad.vel.x, pad.vel.z)
+      b.grounded = false
+    } else {
+      // up: climb at the foot, then step over onto the top; down: the other way round
+      const up = tr.b.y > tr.a.y
+      const split = (Math.abs(tr.b.y - tr.a.y) / 2.6) / tr.T
+      const lo = up ? tr.a : tr.b, hi = up ? tr.b : tr.a
+      const kk = up ? k : 1 - k
+      if (kk < split) b.pos.set(lo.x, lo.y + (hi.y - lo.y) * (kk / split), lo.z)
+      else b.pos.set(lo.x + (hi.x - lo.x) * ((kk - split) / (1 - split)), hi.y, lo.z + (hi.z - lo.z) * ((kk - split) / (1 - split)))
+      b.vel.set(0, 0, 0)
+      b.grounded = true
+    }
+    if (tr.t >= tr.T) {
+      b.pos.copy(tr.b)
+      b.trav = null
+      b.grounded = true
+      b.stuckAt.copy(b.pos)
+    }
+  }
+
+  /** Walking over a pickup takes it when it helps (health when hurt, the machinegun) */
+  private takePickups(b: Bot) {
+    for (const p of this.d.arsenal.pickups.list as Pickup[]) {
+      if (p.off || p.away > 0 || !p.root.visible) continue
+      if (Math.hypot(b.pos.x - p.pos.x, b.pos.z - p.pos.z) > 1.1 || Math.abs(b.pos.y - p.pos.y) > 1.2) continue
+      if (p.kind === 'health' && b.info.hp < 100) b.info.hp = Math.min(100, b.info.hp + p.amount)
+      else if (p.kind === 'weapon' && p.weapon === 'mg' && b.weapon !== 'mg') b.weapon = 'mg'
+      else continue
+      p.away = p.respawn
+      p.root.visible = false
+      this.stats.pickups++
+    }
+  }
+
+  /** A bot shoots another bot (easy: same odds as at you) */
+  private shootBot(b: Bot, t: Bot, dist: number) {
+    const r = this.remotes?.map.get(b.info.id)
+    if (!r) return
+    const o = r.muzzle(_a)
+    const speed = Math.hypot(t.vel.x, t.vel.z)
+    const chance = (ACCURACY[b.weapon] ?? 0.2) * THREE.MathUtils.clamp(1.2 - dist / 40, 0.3, 1) * (speed > 6 ? 0.5 : 1)
+    const hit = Math.random() < chance
+    _b.copy(t.pos).y += 1.1
+    if (!hit) {
+      _c.set(Math.random() - 0.5, Math.random() * 0.6 - 0.2, Math.random() - 0.5).normalize().multiplyScalar(1 + Math.random() * 1.6)
+      _b.add(_c)
+    }
+    if (b.weapon === 'rail') this.remotes!.shot(b.info.id, o.toArray(), _b.toArray())
+    else this.d.arsenal.remoteBullet(o, _b)
+    if (hit) this.hurt(t, DAMAGE[b.weapon] ?? 5, b.weapon, b)
   }
 }

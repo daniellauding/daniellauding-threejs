@@ -10,7 +10,15 @@
  */
 
 export const MAP_FORMAT = 'gubbe-map'
+/** The version every v1 map declares (still valid: v2 only adds optional fields) */
 export const MAP_VERSION = 1
+/**
+ * v2 (additive): `mode` (ffa / teams) and `underground` (rooms dug below the
+ * ground: stair wells, passages with a ceiling). A map that uses them says
+ * `version: 2`; everything that reads v1 reads v2 the same way otherwise.
+ */
+export const MAP_VERSION_LATEST = 2
+export type MapVersion = 1 | 2
 /** A map fits in this square (metres) round its middle */
 export const MAP_MAX_SIZE = 50
 
@@ -24,6 +32,29 @@ export type Dir = 'n' | 'e' | 's' | 'w'
 export type Surface = 'grass' | 'concrete' | 'sand' | 'grate' | 'dirt' | 'wood' | 'tiles' | 'asphalt' | 'rock' | 'snow'
 export type SkyPreset = 'noon' | 'dusk' | 'overcast' | 'night' | 'playground'
 export type Team = 'a' | 'b' | 'ffa'
+/** How a map is played: everyone for themselves, or two teams (a / b, auto-balanced) */
+export type MapMode = 'ffa' | 'teams'
+
+/**
+ * v2: the level below ground. Rooms are rectangles dug out to `depth` under the
+ * ground; rooms that touch join into one space (walls only round the outside).
+ * A room is roofed by the ground (a passage, a cellar) unless it is `open`: then
+ * the ground has a hole there (a stair well, a pit) and you see the sky.
+ * Put stairs/ramps in open rooms with `y: -depth`. Open rooms sit on the 2 m grid.
+ */
+export interface Underground {
+  /** Floor height below the ground (m, default 3.2; at least 2.6 for headroom under the ceiling) */
+  depth?: number
+  /** The floor (default concrete) */
+  surface?: Surface
+  /** Walls and ceiling colour: a palette key or '#rrggbb' (default concreteDark) */
+  wall?: PaletteKey | string
+  rooms: Array<{ rect: Rect; open?: boolean; id?: string }>
+  /** Lamps below ground: real point lights (keep it to ≤ 4 per map) */
+  lights?: Array<{ at: XZ; y?: number; color?: string; intensity?: number; range?: number }>
+  /** How much darker it is below ground: 0 not at all … 1 black (default 0.55) */
+  shade?: number
+}
 
 /** Named colours a map may override ('#rrggbb'); see src/maps/palette.ts for the defaults */
 export type PaletteKey =
@@ -100,7 +131,7 @@ export interface PickupSpot {
 
 export interface MapDef {
   format: typeof MAP_FORMAT
-  version: typeof MAP_VERSION
+  version: MapVersion
   /** lower-case, a–z 0–9 and '-': what /map takes */
   id: string
   name: string
@@ -137,13 +168,18 @@ export interface MapDef {
   kill?: Array<{ rect: Rect; y0: number; y1: number }>
   /** Callouts (CS style): names for places, for prompts, QA and later the HUD */
   zones?: Array<{ name: string; rect: Rect }>
+  /** v2: ffa or teams (default: teams when it has both a and b spawns, else ffa) */
+  mode?: MapMode
+  /** v2: rooms and passages below the ground */
+  underground?: Underground
 }
 
 /** Loose checks for hand/AI-written maps: returns problems, empty when fine */
 export function validateMap(m: MapDef): string[] {
   const out: string[] = []
   if (m.format !== MAP_FORMAT) out.push(`format must be '${MAP_FORMAT}'`)
-  if (m.version !== MAP_VERSION) out.push(`version must be ${MAP_VERSION}`)
+  if (m.version !== MAP_VERSION && m.version !== MAP_VERSION_LATEST) out.push(`version must be ${MAP_VERSION} or ${MAP_VERSION_LATEST}`)
+  if ((m.underground || m.mode) && m.version !== MAP_VERSION_LATEST) out.push('mode and underground need version 2')
   if (!/^[a-z0-9-]{1,32}$/.test(m.id)) out.push('id: lower-case letters, digits and -')
   const [w, d] = m.size ?? [0, 0]
   if (!(w > 0 && d > 0 && w <= MAP_MAX_SIZE && d <= MAP_MAX_SIZE)) out.push(`size must be within ${MAP_MAX_SIZE}×${MAP_MAX_SIZE}`)
@@ -161,6 +197,22 @@ export function validateMap(m: MapDef): string[] {
     const cols = m.tiles.rows[0]?.length ?? 0
     if (m.tiles.rows.some((r) => r.length !== cols)) out.push('tiles: every row must be as long as the first')
     for (const r of m.tiles.rows) for (const c of r) if (c !== '.' && c !== ' ' && !m.tiles.legend[c]) out.push(`tiles: '${c}' is not in the legend`)
+  }
+  if (m.mode && m.mode !== 'ffa' && m.mode !== 'teams') out.push(`mode must be 'ffa' or 'teams'`)
+  if (m.mode === 'teams' && !(m.spawns?.some((s) => s.team === 'a') && m.spawns?.some((s) => s.team === 'b'))) out.push('teams: needs spawns for team a and team b')
+  const ug = m.underground
+  if (ug) {
+    if ((ug.depth ?? 3.2) < 2.6) out.push('underground: depth must be at least 2.6')
+    if (!ug.rooms?.length) out.push('underground: needs at least one room')
+    const onGrid = (v: number, half: number) => Math.abs(((v + half) / 2) - Math.round((v + half) / 2)) < 1e-6
+    ug.rooms?.forEach((r, i) => {
+      const name = `underground room ${i}${r.id ? ' ' + r.id : ''}`
+      inside([r.rect[0], r.rect[1]], name)
+      inside([r.rect[2], r.rect[3]], name)
+      if (r.rect[0] === r.rect[2] || r.rect[1] === r.rect[3]) out.push(`${name} is empty`)
+      if (r.open && !(onGrid(r.rect[0], w / 2) && onGrid(r.rect[2], w / 2) && onGrid(r.rect[1], d / 2) && onGrid(r.rect[3], d / 2))) out.push(`${name}: an open room must sit on the 2 m grid`)
+    })
+    if ((ug.lights?.length ?? 0) > 4) out.push('underground: at most 4 lights')
   }
   return [...new Set(out)]
 }

@@ -1,5 +1,5 @@
 import type { MapDef, Piece } from '../format'
-import { mirrorPieces, mirrorPickups, mirrorSpawns } from './mirror'
+import { mirrorPieces, mirrorPickups, mirrorSpawns } from './mirror.ts'
 
 /**
  * Arena 1: a compact two-team arena, 40 × 40 m, for 1v1 / 2v2 (fine for a small FFA).
@@ -11,6 +11,9 @@ import { mirrorPieces, mirrorPickups, mirrorSpawns } from './mirror'
  *            jump pads from each side, spikes in the dead space under its edges
  *   Tunnel   the underpass beneath mid, ankle-deep water, health in the middle
  *   East     a catwalk on legs (MG) with stairs at both ends; fire vents under it
+ *   Under    a real underground passage (format v2): a stair well in each field
+ *            (x 6…10) down 3.2 m, a dark roofed passage under the east ramp
+ *            between them, two lamps; the ground has holes over the wells
  */
 
 // Team B's front wall (z = -12): 2 m segments with openings at the lanes and mid
@@ -65,14 +68,30 @@ const half: Piece[] = [
   // east lane: stairs up to the catwalk
   { type: 'stairs', at: [15.5, -8.5], size: [3, 5], height: 2.4, dir: 's' },
   { type: 'crate', at: [12.2, -9.6], size: 1.0, rot: 15 },
+
+  // the underpass: a stair well (open from the north, railings round the other three sides)
+  { id: 'well-b', type: 'stairs', at: [8, -8], y: -3.2, size: [4, 4], height: 3.2, dir: 'n' },
+  { type: 'railing', at: [5.9, -8], len: 4, rot: 90 },
+  { type: 'railing', at: [10.1, -8], len: 4, rot: 90 },
+  { type: 'railing', at: [8, -5.9], len: 4.2 },
 ]
 
 const map: MapDef = {
   format: 'gubbe-map',
-  version: 1,
+  version: 2,
   id: 'arena1',
   name: 'Arena 1',
-  description: 'Compact mirrored 2-team arena: two bases, a raised mid with jump pads, a wet underpass, a hut lane and a catwalk lane.',
+  description: 'Compact mirrored 2-team arena: two bases, a raised mid with jump pads, a wet underpass, a hut lane, a catwalk lane and an underground passage.',
+  mode: 'teams',
+  underground: {
+    depth: 3.2,
+    rooms: [
+      { id: 'well-b', rect: [6, -10, 10, -6], open: true },
+      { id: 'underpass', rect: [6.5, -6, 9.5, 6] },
+      { id: 'well-a', rect: [6, 6, 10, 10], open: true },
+    ],
+    lights: [{ at: [8, -2.5] }, { at: [8, 2.5] }],
+  },
   size: [40, 40],
   atmosphere: { sky: 'noon' },
   ground: { surface: 'sand', outside: 'hills' },
@@ -143,14 +162,17 @@ const map: MapDef = {
     { kind: 'weapon', weapon: 'mg', at: [15.5, 0], y: 2.4, respawn: 15 },
     ...mirrorPickups([
       { kind: 'weapon', weapon: 'gr', at: [-8, -5.2], respawn: 15 },
-      { kind: 'ammo', weapon: 'mg', at: [9.5, -6] },
+      { kind: 'ammo', weapon: 'mg', at: [11.4, -5.2] },
       { kind: 'ammo', weapon: 'rl', at: [-4.2, -9.6] },
       { kind: 'health', at: [-17.5, -18], y: 2.4 },
       { kind: 'health', at: [12.5, -15.5] },
     ]),
+    // down in the underpass, halfway
+    { kind: 'health', at: [8, 0], y: -3.2, respawn: 20 },
   ],
   water: [{ rect: [-2, -7.7, 2, 7.7], top: 0.28, bottom: 0 }],
   zones: [
+    { name: 'Underpass', rect: [6, -10, 10, 10] },
     { name: 'Tunnel', rect: [-2.5, -8, 2.5, 8] },
     { name: 'Mid', rect: [-11, -4, 11, 4] },
     { name: 'B Base', rect: [-20, -20, 20, -12] },

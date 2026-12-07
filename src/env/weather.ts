@@ -205,7 +205,8 @@ function computeLook(b: Base): Look {
   // snow on the ground lights things from below
   if (w.snow) L.hemiGround.lerp(_c.setHex(0xdde6ee), 0.45 * bright)
   L.fillI *= w.amb
-  L.rimI *= w.amb
+  // the playground's low pink rim light would streak across wet, glossy ground
+  L.rimI *= w.amb * (1 - 0.75 * w.wet)
   return L
 }
 

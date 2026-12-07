@@ -26,6 +26,8 @@ import { initTps, tpsApi } from './tps'
 import { multiplayerHost } from './net/enabled'
 import { MAPS, initMaps, switchMap, leaveMap, currentMap, onMapChange, mapCommand, mapDebug, loadMapDef } from './maps'
 import { readCustomMap } from './maps/custom'
+import { menuEl } from './ui/menu'
+import { initWeather } from './env'
 
 // --- Player state ---
 const player = {
@@ -255,6 +257,8 @@ initMenu({
   switchEnvironment: (env) => { leaveMap(); switchEnvironment(env) },
   maps: { list: MAPS, current: currentMap, switchTo: (id) => void switchMap(id), onChange: onMapChange },
 })
+// Time of day and weather (src/env): Esc menu buttons, ?env=night+rain, /weather; local to this player
+initWeather({ menuEl, onMapChange, addChatCommand, say: (m) => addChatMessage(m, 'system-msg') })
 // Third-person layer: sprint/slide/mantle, mount, camera rig (after the weapon: it gates shots)
 initTps({ player, character, interactions, state: interactionState, weapon, say: (m) => addChatMessage(m, 'system-msg') })
 

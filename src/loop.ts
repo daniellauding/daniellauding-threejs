@@ -43,6 +43,9 @@ interface LoopDeps {
 
 let deps: LoopDeps
 
+/** Called every frame after the update, before the render (src/env: weather) */
+export const frameHooks: Array<(delta: number) => void> = []
+
 // Weapon crosshair overlay (only written to DOM on change)
 const weaponCrosshair = document.createElement('div')
 weaponCrosshair.id = 'weapon-crosshair'
@@ -256,6 +259,8 @@ function update(delta: number) {
   if (env.waterMesh && env.currentEnv === 'beach') {
     animateWater(env.waterMesh, clock.elapsedTime)
   }
+
+  for (const f of frameHooks) f(delta)
 }
 
 function animate() {

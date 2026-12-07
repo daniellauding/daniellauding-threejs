@@ -10,7 +10,7 @@ import { isLocalHost } from './transport'
 import { characterDef, lookFor, tintedMaterial } from './characters'
 import { AvatarFactory, RemotePlayers } from './remote'
 import { getSnapshot, placePlayer, type LocalRefs } from './snapshot'
-import { SNAPSHOT_HZ, FEATURE_VOTES, type MapModeWire, type PlayerInfo, type ServerMsg, type TopEntry } from './protocol'
+import { SNAPSHOT_HZ, FEATURE_VOTES, FEATURE_SNIPER, type MapModeWire, type PlayerInfo, type ServerMsg, type TopEntry } from './protocol'
 import { WEAPONS } from '../weapon/defs'
 import { MAPS } from '../maps'
 import { TEAM_NAMES } from '../ui/mpHud'
@@ -126,16 +126,34 @@ class Session {
     d.weapon.shotHook = {
       collect: (list) => this.remotes.collectHitboxes(list),
       claims: (obj) => !!this.remotes.byHitbox(obj),
+      yawOf: (obj) => this.remotes.byHitbox(obj)?.yaw,
       fired: (muzzle, end, hit) => {
         if (this.spectator || this.dead || !this.client.connected) return
         const target = hit ? this.remotes.byHitbox(hit) : undefined
         this.client.send({ t: 'shot', o: v3(muzzle), e: v3(end), hit: target?.info.id })
       },
       // weapons 2 (only with a server that knows them; otherwise they stay local)
-      bullet: (w, muzzle, end, hit) => {
-        if (w !== 'mg' || this.spectator || this.dead || !this.client.connected || this.features < 1) return
+      bullet: (w, muzzle, end, hit, _damage, head) => {
+        if (this.spectator || this.dead || !this.client.connected) return
         const target = hit ? this.remotes.byHitbox(hit) : undefined
+        if (w === 'sn') {
+          // sniper (features 4); an older server only knows the railgun: the round goes as a rail shot
+          if (this.features >= FEATURE_SNIPER) this.client.send({ t: 'fire', w: 'sn', o: v3(muzzle), e: v3(end), hit: target?.info.id, ...(head ? { head: true } : {}) })
+          else this.client.send({ t: 'shot', o: v3(muzzle), e: v3(end), hit: target?.info.id })
+          return
+        }
+        // pistol and knife (features 4; older servers: local only)
+        if ((w === 'pi' || w === 'kn') && this.features >= FEATURE_SNIPER) {
+          this.client.send({ t: 'fire', w, o: v3(muzzle), e: v3(end), hit: target?.info.id, ...(w === 'kn' && head ? { back: true } : {}) })
+          return
+        }
+        if (w !== 'mg' || this.features < 1) return
         this.client.send({ t: 'fire', w: 'mg', o: v3(muzzle), e: v3(end), hit: target?.info.id })
+      },
+      // fall damage (features 4): the server owns hp; older servers: the landing only flashes
+      fell: (damage) => {
+        if (this.spectator || this.dead || !this.client.connected || this.features < FEATURE_SNIPER) return
+        this.client.send({ t: 'fall', hp: Math.round(damage) })
       },
       launched: (w, origin, vel) => {
         if ((w !== 'rl' && w !== 'gr') || this.spectator || this.dead || !this.client.connected || this.features < 1) return
@@ -274,7 +292,9 @@ class Session {
         const r = this.remotes.map.get(m.id)
         const o = this._o.fromArray(m.o)
         if (r?.rifle) { const mz = r.muzzle(this._e); if (mz.distanceTo(o) < 2.5) o.copy(mz) }
-        this.d.weapon.arsenal?.remoteBullet(o, this._e.fromArray(m.e))
+        if (m.w === 'kn') break // a stab: nothing flies (the hp and kill messages tell the rest)
+        if (m.w === 'sn') this.d.weapon.arsenal?.remoteSniper(o, this._e.fromArray(m.e))
+        else this.d.weapon.arsenal?.remoteBullet(o, this._e.fromArray(m.e))
         break
       }
       case 'proj':
@@ -297,7 +317,7 @@ class Session {
         const kn = killer?.name || 'Someone'
         const vn = victim?.name || 'someone'
         const mine = m.killer === this.selfId || m.victim === this.selfId
-        this.hud.killFeed(kn, vn, mine, WEAPONS[m.weapon]?.short ?? 'RAIL')
+        this.hud.killFeed(kn, vn, mine, m.weapon === 'fall' ? 'FALL' : WEAPONS[m.weapon]?.short ?? 'RAIL')
         if (m.killer === this.selfId && m.victim !== this.selfId) this.hud.message(`You fragged ${vn}`)
         if (m.victim === this.selfId) this.die(kn)
         break

@@ -104,7 +104,7 @@ export const CATALOGUE: Entry[] = [
     key: `spawn-${team}`, name: `Spawn ${team === 'ffa' ? 'FFA' : team.toUpperCase()}`, group: 'Markers', kind: 'spawn', tags: 'spawn player start team',
     make: (at) => ({ team, at, yaw: team === 'b' ? 180 : 0 }),
   })),
-  ...(['mg', 'rl', 'gr'] as const).flatMap((w): Entry[] => [
+  ...(['mg', 'rl', 'gr', 'sn'] as const).flatMap((w): Entry[] => [
     { key: `weapon-${w}`, name: `Weapon ${w.toUpperCase()}`, group: 'Markers', kind: 'pickup', tags: 'pickup weapon gun', make: (at): PickupSpot => ({ kind: 'weapon', weapon: w, at }) },
     { key: `ammo-${w}`, name: `Ammo ${w.toUpperCase()}`, group: 'Markers', kind: 'pickup', tags: 'pickup ammo', make: (at): PickupSpot => ({ kind: 'ammo', weapon: w, at }) },
   ]),

@@ -193,10 +193,10 @@ export type FallbackPiece = Piece extends infer P ? P extends { type: 'model' } 
 export interface PickupSpot {
   kind: 'weapon' | 'ammo' | 'health'
   /** weapon and ammo: which weapon */
-  weapon?: 'mg' | 'rl' | 'gr'
+  weapon?: 'mg' | 'rl' | 'gr' | 'sn'
   at: XZ
   y?: number
-  /** default: weapon 40/6/4, ammo 50/5/3, health 25 */
+  /** default: weapon 40/6/4/5 (mg/rl/gr/sn), ammo 50/5/3/5, health 25 */
   amount?: number
   /** seconds until it is back (default 15) */
   respawn?: number

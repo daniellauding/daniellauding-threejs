@@ -1,9 +1,12 @@
 /**
- * The arsenal (Quake-style, slots 1–4). The railgun's own numbers stay in
+ * The arsenal (Quake-style, slots 1–7). The railgun's own numbers stay in
  * src/weapon/index.ts (and party/arena.ts); the others are tuned here.
+ * The sniper rifle (slot 5) only exists on maps that place one (src/maps).
+ * The pistol (6) and the knife (7) are always with him once he has a weapon out.
+ * Slot numbers are only read from here (keys, HUD), so renumbering is one place.
  */
 
-export type WeaponId = 'rail' | 'mg' | 'rl' | 'gr'
+export type WeaponId = 'rail' | 'mg' | 'rl' | 'gr' | 'sn' | 'pi' | 'kn'
 
 export interface WeaponDef {
   id: WeaponId
@@ -30,6 +33,14 @@ export interface WeaponDef {
   splash?: { radius: number; damage: number; knock: number }
   /** Where the barrel ends, in the rifle frame (metres, X towards the butt) */
   muzzle: [number, number, number]
+  /** Only placed on some maps: its HUD slot shows once he has it (the HUD stays as it was elsewhere) */
+  optional?: boolean
+  /** Always carried (pistol, knife): owned from the start, never picked up or lost */
+  always?: boolean
+  /** Hitscan reach (m; default 120). Knife: how far a stab reaches */
+  range?: number
+  /** Aiming with it eases the view to this FOV (degrees) instead of the rig's ADS zoom: a light zoom */
+  adsFov?: number
 }
 
 export const WEAPONS: Record<WeaponId, WeaponDef> = {
@@ -51,9 +62,42 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     cooldown: 0.7, reload: 0, damage: 0, auto: false,
     splash: { radius: 3.6, damage: 80, knock: 14 }, muzzle: [-0.1, 0.05, 0],
   },
+  // bolt action: one round per bolt cycle (cooldown), five-round magazine, a long reload.
+  // Spread: [scoped and still, hip fire]; damage is the body hit (a head hit: SNIPER_HEAD)
+  sn: {
+    id: 'sn', slot: 5, short: 'SNIPER', name: 'Sniper rifle', mag: 5, start: 10, max: 30,
+    cooldown: 1.25, reload: 2.6, damage: 80, auto: false, spread: [0, 0.045], muzzle: [-0.82, 0.035, 0], optional: true,
+  },
+  // sidearm: semi-automatic (one shot per click), 12 rounds, a quick reload, endless spare magazines
+  pi: {
+    id: 'pi', slot: 6, short: 'PISTOL', name: 'Pistol', mag: 12, start: Infinity, max: Infinity,
+    cooldown: 0.17, reload: 1.1, damage: 20, auto: false, spread: [0.006, 0.03], muzzle: [0.065, 0.0, 0],
+    always: true, range: 60, adsFov: 55,
+  },
+  // knife: a quick stab ~2 m out; from behind it is a frag (KNIFE_BACK)
+  kn: {
+    id: 'kn', slot: 7, short: 'KNIFE', name: 'Knife', mag: 0, start: 0, max: 0,
+    cooldown: 0.5, reload: 0, damage: 50, auto: false, muzzle: [0.0, -0.076, 0],
+    always: true, range: 2.1,
+  },
 }
 
-export const ORDER: WeaponId[] = ['rail', 'mg', 'rl', 'gr']
+export const ORDER: WeaponId[] = ['rail', 'mg', 'rl', 'gr', 'sn', 'pi', 'kn']
+/** A knife in the back: more than anyone's health */
+export const KNIFE_BACK = 200
+
+/**
+ * Sniper rifle (client side; the server's copy is in src/net/protocol.ts).
+ * Range: Sommardal is 200 m across with hills on two corners, so 250 m reaches
+ * from one hill to most of the other half of the valley.
+ */
+export const SNIPER_RANGE = 250
+/** A head hit: more than anyone's health (a frag) */
+export const SNIPER_HEAD = 150
+/** Scope zoom steps (vertical FOV, degrees): the scroll wheel toggles between them */
+export const SCOPE_FOV = [14, 7] as const
+/** Above this height over the feet (m, standing 1.7 m tall) a hit is a head hit */
+export const HEAD_FROM = 1.42
 
 /** Your own splash hurts you this much (rocket jumps cost a little health) */
 export const SELF_DAMAGE = 0.35

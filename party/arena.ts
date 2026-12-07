@@ -10,8 +10,10 @@ import {
   RAIL_RANGE, RAIL_COOLDOWN_MS, RAIL_MAG, RAIL_RELOAD_MS, NAME_MAX,
   PROTOCOL_FEATURES, MG_DAMAGE, MG_COOLDOWN_MS, MG_MAG, MG_RELOAD_MS, ROCKET_COOLDOWN_MS, GRENADE_COOLDOWN_MS,
   SPLASH, SELF_SPLASH, FEATURE_MAPS, FEATURE_VOTES, VOTE_MS, VOTE_COOLDOWN_MS,
+  SN_DAMAGE, SN_HEAD_DAMAGE, SN_RANGE, SN_COOLDOWN_MS, SN_MAG, SN_RELOAD_MS, FALL_MAX, FALL_REPORT_GAP_MS,
+  PI_DAMAGE, PI_RANGE, PI_COOLDOWN_MS, PI_MAG, PI_RELOAD_MS, KN_DAMAGE, KN_BACK_DAMAGE, KN_RANGE, KN_COOLDOWN_MS,
   parseClientMsg, cleanText,
-  type ClientMsg, type ServerMsg, type Snapshot, type PlayerInfo, type TopEntry, type KillWeapon,
+  type ClientMsg, type ServerMsg, type Snapshot, type V3, type PlayerInfo, type TopEntry, type KillWeapon,
 } from '../src/net/protocol.ts'
 import { SERVER_MAPS, clampToMap, type ServerMap } from './maps.ts'
 
@@ -93,6 +95,13 @@ interface P {
   lastProj: { rl: number; gr: number }
   /** rockets/grenades in flight: a boom must match one */
   pending: Array<{ w: 'rl' | 'gr'; o: number[]; at: number }>
+  // sniper rifle and falls (features 4)
+  lastSn: number
+  snAmmo: number
+  lastFall: number
+  lastPi: number
+  piAmmo: number
+  lastKn: number
   /** the client's feature level (hello.f) */
   f: number
   /** after a map change: positions are not taken until the client is at its new spawn (it loads the map first) */
@@ -200,7 +209,7 @@ export class Arena {
       snap: null, snapAt: now, lastSeen: now, joined: false,
       budget: MSG_BUDGET, budgetAt: now, lastChat: 0,
       lastShot: 0, ammo: RAIL_MAG, respawnAt: 0, deadPos: null, sessionAt: now,
-      lastMg: 0, mgAmmo: MG_MAG, lastProj: { rl: 0, gr: 0 }, pending: [], f: 0, hold: null,
+      lastMg: 0, mgAmmo: MG_MAG, lastProj: { rl: 0, gr: 0 }, pending: [], lastSn: 0, snAmmo: SN_MAG, lastFall: 0, lastPi: 0, piAmmo: PI_MAG, lastKn: 0, f: 0, hold: null,
       joinedAt: now, admin: false, lastVote: -Infinity, lastAdminTry: -Infinity,
     })
   }
@@ -373,6 +382,9 @@ export class Arena {
         return
       }
       case 'fire': {
+        if (msg.w === 'sn') { this.sniper(p, id, msg, now); return }
+        if (msg.w === 'pi') { this.pistol(p, id, msg, now); return }
+        if (msg.w === 'kn') { this.knife(p, id, msg, now); return }
         // machinegun bullet: same checks as the railgun, its own rate and magazine
         if (p.info.spectator || !p.info.alive || !p.snap) return
         const gap = now - p.lastMg
@@ -417,6 +429,16 @@ export class Arena {
         }
         return
       }
+      case 'fall': {
+        // a landing that hurt (features 4): the client measures it, we cap it and rate-limit it;
+        // dying from it is a death without a frag (like your own splash)
+        if (p.info.spectator || !p.info.alive || !p.snap || p.hold) return
+        if (now - p.lastFall < FALL_REPORT_GAP_MS) return
+        p.lastFall = now
+        const hp = Math.min(FALL_MAX, Math.max(0, Math.round(msg.hp)))
+        if (hp > 0) this.damage(p, hp, p, 'fall', now)
+        return
+      }
       case 'chat': {
         if (now - p.lastChat < CHAT_GAP_MS) return
         p.lastChat = now
@@ -431,7 +453,83 @@ export class Arena {
     }
   }
 
-  private tryHit(shooter: P, targetId: string, o: number[], e: number[], now: number, damage = RAIL_DAMAGE, weapon: KillWeapon = 'rail') {
+  /**
+   * Sniper round (features 4): the railgun's checks with its own bolt rate, magazine and range.
+   * A head hit counts when the line passes the head closer than the shins and within a tight slack.
+   */
+  private sniper(p: P, id: string, msg: { o: V3; e: V3; hit?: string; head?: boolean }, now: number) {
+    if (p.info.spectator || !p.info.alive || !p.snap) return
+    const gap = now - p.lastSn
+    if (gap < SN_COOLDOWN_MS * 0.8) return
+    if (gap >= SN_RELOAD_MS * 0.9) p.snAmmo = SN_MAG
+    if (p.snAmmo <= 0) return
+    p.snAmmo--
+    p.lastSn = now
+    if (dist3(msg.o, p.snap.p) > ORIGIN_SLACK) return
+    const len = dist3(msg.o, msg.e)
+    if (len > SN_RANGE + 2) {
+      const k = SN_RANGE / len
+      msg.e = [msg.o[0] + (msg.e[0] - msg.o[0]) * k, msg.o[1] + (msg.e[1] - msg.o[1]) * k, msg.o[2] + (msg.e[2] - msg.o[2]) * k]
+    }
+    this.io.broadcast({ t: 'fire', id, w: 'sn', o: msg.o, e: msg.e }, [id])
+    if (!msg.hit) return
+    const t = this.players.get(msg.hit)
+    let dmg = SN_DAMAGE
+    if (msg.head && t?.snap) {
+      const f = t.snap.p
+      const headH = t.snap.a === 'prone' ? 0.35 : t.snap.a.startsWith('crouch') ? 1.0 : 1.6
+      const head = distToSegment([f[0], f[1] + headH, f[2]], msg.o, msg.e)
+      const shin = distToSegment([f[0], f[1] + 0.4, f[2]], msg.o, msg.e)
+      const slack = Math.min(0.45 + Math.hypot(t.snap.v[0], t.snap.v[2]) * LAG_S, 2)
+      if (head <= slack && head <= shin) dmg = SN_HEAD_DAMAGE
+    }
+    this.tryHit(p, msg.hit, msg.o, msg.e, now, dmg, 'sn', SN_RANGE)
+  }
+
+  /** Pistol (features 4): the railgun's checks with its own rate, magazine, range and damage */
+  private pistol(p: P, id: string, msg: { o: V3; e: V3; hit?: string }, now: number) {
+    if (p.info.spectator || !p.info.alive || !p.snap) return
+    const gap = now - p.lastPi
+    if (gap < PI_COOLDOWN_MS * 0.7) return
+    if (gap >= PI_RELOAD_MS * 0.9) p.piAmmo = PI_MAG
+    if (p.piAmmo <= 0) return
+    p.piAmmo--
+    p.lastPi = now
+    if (dist3(msg.o, p.snap.p) > ORIGIN_SLACK) return
+    const len = dist3(msg.o, msg.e)
+    if (len > PI_RANGE + 2) {
+      const k = PI_RANGE / len
+      msg.e = [msg.o[0] + (msg.e[0] - msg.o[0]) * k, msg.o[1] + (msg.e[1] - msg.o[1]) * k, msg.o[2] + (msg.e[2] - msg.o[2]) * k]
+    }
+    this.io.broadcast({ t: 'fire', id, w: 'pi', o: msg.o, e: msg.e }, [id])
+    if (msg.hit) this.tryHit(p, msg.hit, msg.o, msg.e, now, PI_DAMAGE, 'pi', PI_RANGE)
+  }
+
+  /**
+   * Knife (features 4): the two must stand within reach (plus what lag can move them), and
+   * "from behind" holds when the victim faces away from the attacker (its body yaw).
+   */
+  private knife(p: P, id: string, msg: { o: V3; e: V3; hit?: string; back?: boolean }, now: number) {
+    if (p.info.spectator || !p.info.alive || !p.snap) return
+    if (now - p.lastKn < KN_COOLDOWN_MS * 0.8) return
+    p.lastKn = now
+    this.io.broadcast({ t: 'fire', id, w: 'kn', o: msg.o, e: msg.e }, [id])
+    const t = msg.hit ? this.players.get(msg.hit) : undefined
+    if (!t || t === p || !t.joined || t.info.spectator || !t.info.alive || !t.snap) return
+    const a = p.snap.p, b = t.snap.p
+    const dx = b[0] - a[0], dz = b[2] - a[2]
+    const flat = Math.hypot(dx, dz)
+    const slack = (Math.hypot(t.snap.v[0], t.snap.v[2]) + Math.hypot(p.snap.v[0], p.snap.v[2])) * LAG_S
+    if (flat > KN_RANGE + 1.2 + Math.min(slack, 3) || Math.abs(b[1] - a[1]) > 2) return
+    let dmg = KN_DAMAGE
+    if (msg.back && flat > 0.01) {
+      const facing = Math.sin(t.snap.y) * (dx / flat) + Math.cos(t.snap.y) * (dz / flat)
+      if (facing > 0.2) dmg = KN_BACK_DAMAGE
+    }
+    this.damage(t, dmg, p, 'kn', now)
+  }
+
+  private tryHit(shooter: P, targetId: string, o: number[], e: number[], now: number, damage = RAIL_DAMAGE, weapon: KillWeapon = 'rail', range = RAIL_RANGE) {
     const t = this.players.get(targetId)
     if (!t || t === shooter || !t.joined || t.info.spectator || !t.info.alive || !t.snap) return
     // some part of the target's body (shins, chest, head) must be near the shot line
@@ -440,7 +538,7 @@ export class Arena {
     for (const h of [0.4, 1.1, 1.6]) miss = Math.min(miss, distToSegment([feet[0], feet[1] + h, feet[2]], o, e))
     const slack = Math.min(LINE_SLACK + Math.hypot(t.snap.v[0], t.snap.v[2]) * LAG_S, 4.5)
     if (miss > slack) return
-    if (dist3(o, feet) > RAIL_RANGE + 2) return
+    if (dist3(o, feet) > range + 2) return
     this.damage(t, damage, shooter, weapon, now)
   }
 

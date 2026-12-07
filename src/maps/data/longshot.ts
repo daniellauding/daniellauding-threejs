@@ -182,6 +182,9 @@ const map: MapDef = {
     { kind: 'weapon', weapon: 'mg', at: [0, RZ], y: RIDGE, respawn: 15 },
     ...bothPickups([
       { kind: 'health', at: [-50.5, 2], y: TOWER, respawn: 20 },
+      // the sniper rifle up in each tower, rounds on the ridge
+      { kind: 'weapon', weapon: 'sn', at: [-49.6, -2.4], y: TOWER, respawn: 30 },
+      { kind: 'ammo', weapon: 'sn', at: [-34, RZ], y: RIDGE, respawn: 20 },
       { kind: 'ammo', weapon: 'mg', at: [-24, RZ], y: RIDGE },
       { kind: 'health', at: [-20, DZ] },
     ]),

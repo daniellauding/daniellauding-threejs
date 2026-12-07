@@ -3,6 +3,7 @@ import { camera, collidables } from '../scene'
 import { mapHooks } from '../maps/hooks'
 import type { Interactable } from '../interactable'
 import { cam, isFpsMode } from '../input/keyboard'
+import { aimHook } from '../input/aimHook'
 
 /**
  * Camera rig on top of the WoW orbit (src/input/keyboard.ts `cam`): the orbit
@@ -114,7 +115,7 @@ export function updateCamera(dt: number, p: RigInput) {
 
   // --- FOV (one write per change)
   const base = THREE.MathUtils.lerp(TPS_FOV, FPS_FOV, fp)
-  const ads = THREE.MathUtils.lerp(TPS_ADS_FOV, FPS_ADS_FOV, fp)
+  const ads = aimHook.fov ?? THREE.MathUtils.lerp(TPS_ADS_FOV, FPS_ADS_FOV, fp)
   const fov = THREE.MathUtils.lerp(base, ads, rig.ads) + rig.sprint * 8 * (1 - rig.ads) + rig.slide * 6 +
     rig.mount * Math.min(1, p.speed / 20) * 6
   const near = fp > 0.5 ? 0.05 : 0.1

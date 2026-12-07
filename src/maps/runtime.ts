@@ -147,7 +147,7 @@ export async function load(def: MapDef) {
   for (const b of map.colliders) registerBox(b, map.group)
   mapHooks.hitMeshes = map.hitMeshes
 
-  const amount = { weapon: { mg: 40, rl: 6, gr: 4 }, ammo: { mg: 50, rl: 5, gr: 3 } } as const
+  const amount = { weapon: { mg: 40, rl: 6, gr: 4, sn: 5 }, ammo: { mg: 50, rl: 5, gr: 3, sn: 5 } } as const
   const pickups = deps.arsenal.pickups.place(map.pickups.map((p) => ({
     kind: p.kind, weapon: p.weapon, pos: p.pos, respawn: p.respawn ?? 15,
     amount: p.amount ?? (p.kind === 'health' ? 25 : amount[p.kind][p.weapon ?? 'mg']),

@@ -193,6 +193,12 @@ const bruket: Piece[] = [
 ]
 
 // ---- sniper hills: rocks along the brow, a hunting stand (4 m deck, ladder)
+/** Where a hill's hunting stand stands (on whole metres, behind the brow) */
+function standOf(c: XZ, toward: XZ): XZ {
+  const L = Math.hypot(toward[0], toward[1])
+  const fx = toward[0] / L, fz = toward[1] / L
+  return [Math.round(c[0] - fx * 1 - fz * 2), Math.round(c[1] - fz * 1 + fx * 2)]
+}
 function sniperHill(c: XZ, toward: XZ, tag: string): Piece[] {
   const [cx, cz] = c
   const L = Math.hypot(toward[0], toward[1])
@@ -206,7 +212,7 @@ function sniperHill(c: XZ, toward: XZ, tag: string): Piece[] {
   out.push(withModel('rock-b', { type: 'rock', at: [cx - fx * 4 + sx * 7, cz - fz * 4 + sz * 7], size: 4.5, seed: 11 }))
   out.push(withModel('rock-b', { type: 'rock', at: [cx - fx * 3 - sx * 8, cz - fz * 3 - sz * 8], size: 3.4, seed: 23 }))
   // the hunting stand behind the brow (on the axes: a turned deck would collide wider than it looks)
-  const st: XZ = [Math.round(cx - fx * 1 + sx * 2), Math.round(cz - fz * 1 + sz * 2)]
+  const st = standOf(c, toward)
   const top = gy(...st) + 4
   const north = fz < 0 // the valley is to the north: railings north and on the valley's side, ladder south
   const side = fx < 0 ? -1 : 1
@@ -320,6 +326,16 @@ const pickups: PickupSpot[] = [
   { kind: 'weapon', weapon: 'gr', at: [-10, 38] },
   { kind: 'health', at: [62, 52] },
   { kind: 'health', at: [-62, -56] },
+  // sniper rifles: up on each hill's hunting stand and on the village lookout tower (Tornet);
+  // rounds on each hill's top
+  ...([[[62, 56], [-1, -0.75]], [[-62, -60], [1, 0.75]]] as Array<[XZ, XZ]>).flatMap(([c, toward]): PickupSpot[] => {
+    const st = standOf(c, toward)
+    return [
+      { kind: 'weapon', weapon: 'sn', at: st, y: gy(...st) + 4, respawn: 30 },
+      { kind: 'ammo', weapon: 'sn', at: c, respawn: 20 },
+    ]
+  }),
+  { kind: 'weapon', weapon: 'sn', at: [8, 9], y: gy(8, 9) + 7, respawn: 30 },
 ]
 
 const map: MapDef = {

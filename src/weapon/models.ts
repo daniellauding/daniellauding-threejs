@@ -23,6 +23,8 @@ const M = {
   white: mat(0xf4efe6, 0.6, 0.05),
   red: mat(0xd63a3a, 0.5, 0.05, { emissive: 0x300000 }),
   yellow: mat(0xffd84a, 0.5, 0.1, { emissive: 0x302400 }),
+  wood: mat(0x6b4a33, 0.8, 0.05),
+  lens: mat(0x6bc4ff, 0.15, 0.6, { emissive: 0x123a55 }),
 }
 
 function box(w: number, h: number, d: number, m: THREE.Material, x = 0, y = 0, z = 0) {
@@ -78,9 +80,94 @@ function grenade() {
   return g
 }
 
+/**
+ * Bolt-action sniper rifle: a long free-floating barrel with a muzzle brake, a wooden
+ * stock with a cheek rest, a scope on rings, a five-round box magazine and a folded
+ * bipod. The bolt (named 'sn-bolt', pivot on the barrel axis) is turned and drawn back
+ * by the arsenal between shots.
+ */
+function sniperRifle() {
+  const g = new THREE.Group()
+  g.add(tube(0.016, 0.62, M.dark, -0.47, 0.035, 0, 8)) // barrel
+  g.add(tube(0.026, 0.07, M.metal, -0.79, 0.035, 0, 8)) // muzzle brake
+  g.add(box(0.03, 0.012, 0.06, M.dark, -0.79, 0.035)) // brake ports
+  g.add(box(0.36, 0.075, 0.062, M.metal, 0.02, 0.03)) // receiver
+  g.add(box(0.5, 0.06, 0.07, M.wood, -0.16, -0.01)) // fore-stock (the left hand holds it near -0.1)
+  g.add(box(0.07, 0.13, 0.055, M.wood, 0.24, -0.075).rotateZ(-0.3)) // pistol grip
+  g.add(box(0.3, 0.1, 0.06, M.wood, 0.42, -0.02)) // butt stock
+  g.add(box(0.16, 0.035, 0.055, M.wood, 0.4, 0.045)) // cheek rest
+  g.add(box(0.03, 0.13, 0.068, M.dark, 0.575, -0.025)) // butt pad
+  g.add(box(0.07, 0.09, 0.045, M.dark, 0.03, -0.075)) // magazine (5)
+  g.add(box(0.05, 0.012, 0.05, M.orange, 0.03, -0.122)) // magazine floor plate
+  g.add(box(0.07, 0.03, 0.012, M.dark, 0.17, -0.07, 0)) // trigger guard
+  // scope: tube on two rings, bigger objective at the front, a cyan lens glint at both ends
+  g.add(tube(0.022, 0.34, M.dark, -0.02, 0.115, 0, 10)) // scope tube
+  g.add(tube(0.024, 0.09, M.dark, -0.21, 0.115, 0, 12, 0.034)) // objective bell (radiusTop = the front, wider)
+  g.add(tube(0.028, 0.06, M.dark, 0.17, 0.115, 0, 10)) // eyepiece
+  g.add(tube(0.031, 0.006, M.lens, -0.258, 0.115, 0, 12)) // objective lens
+  g.add(tube(0.024, 0.006, M.lens, 0.2, 0.115, 0, 10)) // eyepiece lens
+  g.add(box(0.025, 0.045, 0.03, M.metal, -0.1, 0.08)) // front ring
+  g.add(box(0.025, 0.045, 0.03, M.metal, 0.07, 0.08)) // rear ring
+  g.add(box(0.025, 0.025, 0.03, M.orange, -0.02, 0.145)) // elevation turret
+  // folded bipod under the fore-stock
+  g.add(box(0.26, 0.012, 0.012, M.metal, -0.4, -0.048, 0.022))
+  g.add(box(0.26, 0.012, 0.012, M.metal, -0.4, -0.048, -0.022))
+  // bolt: a pivot on the bore axis with the handle sticking out on the right (−Z)
+  const bolt = new THREE.Group()
+  bolt.name = 'sn-bolt'
+  bolt.position.set(0.12, 0.04, 0)
+  bolt.add(tube(0.014, 0.1, M.metal, 0, 0, 0, 8)) // bolt body (shows when drawn back)
+  const handle = box(0.014, 0.014, 0.07, M.metal, 0.02, -0.005, -0.045)
+  handle.rotation.x = 0.35
+  bolt.add(handle)
+  const knob = new THREE.Mesh(new THREE.IcosahedronGeometry(0.016, 0), M.dark)
+  knob.position.set(0.02, -0.02, -0.08)
+  bolt.add(knob)
+  g.add(bolt)
+  return g
+}
+
+/** Pistol: slide and frame over the grip (the rifle frame's grip point), a short barrel forward */
+function pistol() {
+  const g = new THREE.Group()
+  g.add(box(0.2, 0.042, 0.032, M.metal, 0.17, 0.0)) // slide
+  g.add(box(0.03, 0.01, 0.026, M.dark, 0.255, 0.024)) // rear sight
+  g.add(box(0.012, 0.012, 0.008, M.orange, 0.08, 0.026)) // front sight
+  g.add(box(0.18, 0.026, 0.028, M.dark, 0.165, -0.03)) // frame
+  g.add(box(0.05, 0.11, 0.03, M.indigo, 0.245, -0.09).rotateZ(-0.22)) // grip
+  g.add(box(0.035, 0.008, 0.024, M.orange, 0.265, -0.148).rotateZ(-0.22)) // magazine base
+  g.add(box(0.045, 0.026, 0.01, M.dark, 0.2, -0.05)) // trigger guard
+  g.add(tube(0.009, 0.02, M.dark, 0.064, 0.0, 0, 8)) // muzzle
+  return g
+}
+
+/**
+ * Knife: the handle in the right hand at the grip point, the blade forward (−X),
+ * edge down. The arsenal stabs it forward between 0 and 1 (named 'kn-blade' pivot).
+ */
+function knife() {
+  const g = new THREE.Group()
+  const p = new THREE.Group()
+  p.name = 'kn-blade'
+  p.position.set(0.24, -0.08, 0)
+  p.add(box(0.11, 0.03, 0.026, M.dark, 0.0, 0.0)) // handle
+  p.add(box(0.012, 0.05, 0.04, M.metal, -0.06, 0.0)) // guard
+  p.add(box(0.012, 0.02, 0.02, M.orange, 0.06, 0.0)) // pommel
+  const blade = new THREE.Mesh(new THREE.BoxGeometry(0.16, 0.032, 0.006), mat(0xd9dee6, 0.25, 0.9))
+  blade.position.set(-0.145, 0.004, 0)
+  p.add(blade)
+  const tip = new THREE.Mesh(new THREE.ConeGeometry(0.016, 0.04, 4), mat(0xd9dee6, 0.25, 0.9))
+  tip.rotation.z = Math.PI / 2
+  tip.scale.set(1, 1, 0.2)
+  tip.position.set(-0.245, 0.004, 0)
+  p.add(tip)
+  g.add(p)
+  return g
+}
+
 /** Model of a weapon in the rifle frame (railgun: none, it is the loaded GLB) */
 export function buildWeaponModel(id: WeaponId): THREE.Group | null {
-  const g = id === 'mg' ? machinegun() : id === 'rl' ? rocketLauncher() : id === 'gr' ? grenade() : null
+  const g = id === 'mg' ? machinegun() : id === 'rl' ? rocketLauncher() : id === 'gr' ? grenade() : id === 'sn' ? sniperRifle() : id === 'pi' ? pistol() : id === 'kn' ? knife() : null
   if (g) g.name = `weapon-${id}`
   return g
 }
@@ -129,7 +216,7 @@ export function buildHealthPickup() {
 export function buildAmmoPickup(id: WeaponId) {
   const g = new THREE.Group()
   g.add(box(0.4, 0.26, 0.28, M.olive))
-  const band = id === 'mg' ? M.orange : id === 'rl' ? M.pink : M.yellow
+  const band = id === 'mg' ? M.orange : id === 'rl' ? M.pink : id === 'sn' ? M.lens : M.yellow
   g.add(box(0.41, 0.07, 0.29, band))
   g.add(box(0.12, 0.04, 0.06, M.dark, 0, 0.15, 0))
   return g

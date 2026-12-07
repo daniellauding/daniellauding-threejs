@@ -2,14 +2,23 @@ import * as THREE from 'three'
 import type { Character } from '../character'
 import type { Interactable, InteractionManager } from '../interactable'
 import { scene, camera, refreshCollidableFor } from '../scene'
-import { keys, isAiming, isFpsMode } from '../input/keyboard'
+import { keys, cam, isAiming, isFpsMode } from '../input/keyboard'
 import { isChatActive } from '../ui/chat'
 import { QuakeHud, type SlotState } from '../ui/quakeHud'
 import type { Weapon } from './index'
 import type { Target } from './targets'
 import {
   WEAPONS, ORDER, SELF_DAMAGE, ROCKET_SPEED, GRENADE_SPEED, GRENADE_LIFT, GRENADE_GRAVITY, type WeaponId,
+  SNIPER_RANGE, SNIPER_HEAD, HEAD_FROM, KNIFE_BACK,
 } from './defs'
+import { CHARACTER_HEIGHT } from '../constants'
+import { mapHooks } from '../maps/hooks'
+import { rig } from '../tps/camera'
+import { Scope } from './scope'
+import { SniperFx } from './sniperFx'
+import { FallTracker, fallDamage, inMapWater } from './fall'
+import { damageables, emitHit } from './damage'
+import { aimHook } from '../input/aimHook'
 import { buildWeaponModel } from './models'
 import { FpsHands } from './hands'
 import { WeaponFx } from './fx'
@@ -26,8 +35,10 @@ import { Pickups, type Pickup } from './pickups'
  * work for every weapon.
  *
  *  - 1 railgun, 2 machinegun (hitscan, spread that blooms), 3 rocket launcher
- *    (projectile, splash, knockback, rocket jumps), 4 grenades (arc, bounce, fuse)
- *  - keys 1–4, Q = last weapon, gamepad D-pad left/right, touch: the HUD icons
+ *    (projectile, splash, knockback, rocket jumps), 4 grenades (arc, bounce, fuse),
+ *    5 sniper rifle (maps only: bolt action, 250 m, head hits frag, scope on ADS)
+ *  - keys 1–5, Q = last weapon, gamepad D-pad left/right, touch: the HUD icons
+ *  - fall damage (src/weapon/fall.ts) through the same health as weapon damage
  *  - first person: hands and sleeves on the viewmodel
  *  - pickups on the map, health (src/weapon/health.ts), the bottom HUD
  */
@@ -38,11 +49,27 @@ const UP = new THREE.Vector3(0, 1, 0)
  * (rifle frame, metres), so the hand on the grip is in view (the railgun keeps its place)
  */
 const VM_SHIFT = new THREE.Vector3(-0.2, 0.05, 0)
+/** Short weapons sit further out (and a little higher) on the viewmodel, so they are in view */
+const VM_SHIFTS: Partial<Record<WeaponId, THREE.Vector3>> = {
+  pi: new THREE.Vector3(-0.34, 0.08, 0),
+  kn: new THREE.Vector3(-0.3, 0.07, 0),
+}
+const vmShift = (w: WeaponId) => VM_SHIFTS[w] ?? VM_SHIFT
+/** Third person: how far a short weapon is held out, and where the left hand goes (rifle frame X) */
+const HOLD: Partial<Record<WeaponId, { forward: number; fore: number }>> = {
+  pi: { forward: 0.3, fore: 0.2 },
+  kn: { forward: 0.22, fore: 0.32 },
+}
+/** Knife: the stab's length (s) */
+const STAB_TIME = 0.28
 const ZERO2 = new THREE.Vector2()
 const SWITCH_TIME = 0.32
-const LOW: Record<WeaponId, number> = { rail: 3, mg: 8, rl: 1, gr: 1 }
+const LOW: Record<WeaponId, number> = { rail: 3, mg: 8, rl: 1, gr: 1, sn: 1, pi: 3, kn: -1 }
 /** Strength of a hit on loose things (m/s on 1 kg) */
-const KNOCK: Record<WeaponId, number> = { rail: 9, mg: 2.2, rl: 10, gr: 6 }
+const KNOCK: Record<WeaponId, number> = { rail: 9, mg: 2.2, rl: 10, gr: 6, sn: 12, pi: 3, kn: 4 }
+/** Sniper: when in the bolt cycle (fraction of the cooldown) the bolt is worked */
+const BOLT_FROM = 0.18
+const BOLT_TO = 0.82
 /** Breakables: health per kind (the railgun breaks anything at once) */
 const TARGET_HP: Record<string, number> = { crate: 30, bottle: 1, board: 20 }
 
@@ -59,6 +86,9 @@ const _muzzle: Record<WeaponId, THREE.Vector3> = {
   mg: new THREE.Vector3(...WEAPONS.mg.muzzle),
   rl: new THREE.Vector3(...WEAPONS.rl.muzzle),
   gr: new THREE.Vector3(...WEAPONS.gr.muzzle),
+  sn: new THREE.Vector3(...WEAPONS.sn.muzzle),
+  pi: new THREE.Vector3(...WEAPONS.pi.muzzle),
+  kn: new THREE.Vector3(...WEAPONS.kn.muzzle),
 }
 
 export interface ArsenalDeps {
@@ -71,16 +101,26 @@ export interface ArsenalDeps {
   say: (msg: string) => void
   /** Damage knocks him off the mount / interrupts the cast */
   onHurt: () => void
+  /** Riding or seated (a horse, a vehicle, a chair): landings do not hurt him (fall damage) */
+  carried?: () => boolean
 }
 
 export interface HudState { label: string; count: string; hint: string; low: boolean; reload: number }
 
 export class Arsenal {
-  readonly owned = new Set<WeaponId>()
+  /** pistol and knife: always (WeaponDef.always) */
+  readonly owned = new Set<WeaponId>(ORDER.filter((id) => WEAPONS[id].always))
   current: WeaponId = 'rail'
   last: WeaponId = 'rail'
-  readonly mag: Record<WeaponId, number> = { rail: 0, mg: WEAPONS.mg.mag, rl: WEAPONS.rl.mag, gr: 0 }
-  readonly reserve: Record<WeaponId, number> = { rail: Infinity, mg: 0, rl: 0, gr: 0 }
+  readonly mag: Record<WeaponId, number> = { rail: 0, mg: WEAPONS.mg.mag, rl: WEAPONS.rl.mag, gr: 0, sn: WEAPONS.sn.mag, pi: WEAPONS.pi.mag, kn: 0 }
+  readonly reserve: Record<WeaponId, number> = { rail: Infinity, mg: 0, rl: 0, gr: 0, sn: 0, pi: Infinity, kn: 0 }
+  /** The sniper's scope and its round (made the first time he has a sniper rifle) */
+  scope: Scope | null = null
+  private snFx: SniperFx | null = null
+  /** Fall damage (src/weapon/fall.ts) */
+  readonly fall = new FallTracker()
+  /** test hook: the last sniper round (distance, head hit, damage) */
+  readonly lastSniper = { dist: 0, head: false, damage: 0, hit: '' }
   readonly physics = new Physics()
   readonly health: Health
   readonly fx = new WeaponFx(scene)
@@ -120,10 +160,20 @@ export class Arsenal {
   private slots: Record<WeaponId, SlotState> = {
     rail: { owned: false, ammo: null, low: false }, mg: { owned: false, ammo: null, low: false },
     rl: { owned: false, ammo: null, low: false }, gr: { owned: false, ammo: null, low: false },
+    sn: { owned: false, ammo: null, low: false }, pi: { owned: false, ammo: null, low: false },
+    kn: { owned: false, ammo: null, low: false },
   }
+  /** knife: 0..1 through a stab (0: not stabbing) */
+  private stabT = 0
+  private blades: THREE.Object3D[] = []
+  /** the pistol's light zoom is written to the aim hook */
+  private pistolZoom = false
+  private bolts: THREE.Object3D[] = []
   private reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
   /** test hook: count of shots per weapon */
-  readonly fired: Record<WeaponId, number> = { rail: 0, mg: 0, rl: 0, gr: 0 }
+  readonly fired: Record<WeaponId, number> = { rail: 0, mg: 0, rl: 0, gr: 0, sn: 0, pi: 0, kn: 0 }
+  /** test hook: the last knife stab (what it hit, from behind, damage) */
+  readonly lastStab = { hit: '', back: false, damage: 0 }
 
   constructor(deps: ArsenalDeps) {
     this.d = deps
@@ -140,8 +190,9 @@ export class Arsenal {
     this.health.on((e) => {
       if (e.t === 'damage' && e.amount > 0) { this.hud.hurt(e.amount); this.d.onHurt() }
       if (e.t === 'death') {
-        this.hud.message(e.from === 'yourself' ? 'You blew yourself up' : `Fragged by ${e.from}`, 1900)
+        this.hud.message(e.from === 'yourself' ? 'You blew yourself up' : e.from === 'fall' ? 'You fell to your death' : `Fragged by ${e.from}`, 1900)
         this.d.weapon.disabled = true
+        this.scope?.drop()
       }
       if (e.t === 'respawn') this.d.weapon.disabled = false
     })
@@ -159,7 +210,7 @@ export class Arsenal {
     if (view) {
       this.vmOriginals = [...view.children]
       view.add(this.holder(this.vmModels, scale, false))
-      for (const m of this.vmModels.values()) m.position.copy(VM_SHIFT)
+      for (const [id, m] of this.vmModels) m.position.copy(vmShift(id))
     }
     viewGroup.add(this.hands.group)
     this.hands.group.visible = true
@@ -174,6 +225,10 @@ export class Arsenal {
       if (!m) continue
       m.visible = false
       m.traverse((o) => { o.castShadow = shadows; o.receiveShadow = shadows })
+      const bolt = m.getObjectByName('sn-bolt')
+      if (bolt) this.bolts.push(bolt)
+      const blade = m.getObjectByName('kn-blade')
+      if (blade) this.blades.push(blade)
       h.add(m)
       into.set(id, m)
     }
@@ -263,6 +318,8 @@ export class Arsenal {
     if (w === 'gr') {
       if (this.reserve.gr <= 0) { this.d.say('* Out of grenades'); return false }
       this.reserve.gr--
+    } else if (w === 'kn') {
+      // the knife: no rounds
     } else {
       if (this.mag[w] <= 0) { this.reload(); return false }
       this.mag[w]--
@@ -275,26 +332,29 @@ export class Arsenal {
     this.d.weapon.beginShot()
     if (w === 'mg') this.fireBullet()
     else if (w === 'rl') this.fireRocket()
+    else if (w === 'sn') this.fireSniper()
+    else if (w === 'pi') this.firePistol()
+    else if (w === 'kn') this.stab()
     else this.throwGrenade()
-    if (w !== 'gr' && this.mag[w] === 0) this.reload()
+    if (w !== 'gr' && w !== 'kn' && this.mag[w] === 0) this.reload()
     return true
   }
 
   reload() {
     const w = this.current
-    if (w === 'rail' || w === 'gr' || !this.d.weapon.holding || this.reloadT >= 0) return
+    if (w === 'rail' || w === 'gr' || w === 'kn' || !this.d.weapon.holding || this.reloadT >= 0) return
     if (this.mag[w] >= WEAPONS[w].mag || this.reserve[w] <= 0) return
     this.reloadT = 0
   }
 
   private muzzle(w: WeaponId, out: THREE.Vector3) {
     _o.copy(_muzzle[w])
-    if (w !== 'rail' && this.d.weapon.isFirstPerson) _o.add(VM_SHIFT)
+    if (w !== 'rail' && this.d.weapon.isFirstPerson) _o.add(vmShift(w))
     return this.d.weapon.pointOnWeapon(_o, out)
   }
 
   /** The world point under the crosshair (and the ray to it) */
-  private aimRay(spread = 0) {
+  private aimRay(spread = 0, far = 120) {
     camera.updateMatrixWorld()
     this.ray.setFromCamera(ZERO2, camera)
     if (spread > 0) {
@@ -304,7 +364,7 @@ export class Arsenal {
       _v.set(Math.cos(a) * r, Math.sin(a) * r, 0).applyQuaternion(camera.quaternion)
       this.ray.ray.direction.add(_v).normalize()
     }
-    this.ray.far = 120
+    this.ray.far = far
     const hits = this.ray.intersectObjects(this.d.weapon.collectHitList(this.list), true)
     return hits[0] ?? null
   }
@@ -329,16 +389,164 @@ export class Arsenal {
     this.bloom = Math.min(1, this.bloom + 0.18)
     this.shake(0.22)
     this.d.weapon.recoil(0.5)
-    if (hit) this.resolveHit(hit, dir, WEAPONS.mg.damage, KNOCK.mg)
+    if (hit) this.resolveHit(hit, dir, WEAPONS.mg.damage, KNOCK.mg, 'mg')
     this.d.weapon.shotHook?.bullet?.('mg', m, _e, hit?.object ?? null, WEAPONS.mg.damage)
   }
 
+  /** Weapons he picked up or was given (not the pistol and knife he always has) */
+  picked() {
+    let n = 0
+    for (const id of this.owned) if (!WEAPONS[id].always) n++
+    return n
+  }
+
+  /** Pistol: one round per click, 60 m, tighter when aiming */
+  private firePistol() {
+    const { weapon } = this.d
+    const fp = weapon.isFirstPerson
+    const [lo, hi] = WEAPONS.pi.spread!
+    const v = this.d.player.velocity
+    const move = Math.min(1, Math.hypot(v.x, v.z) / 9)
+    const spread = (lo + (hi - lo) * Math.min(1, this.bloom + move * 0.5)) * (isAiming() ? 0.4 : 1)
+    const range = WEAPONS.pi.range!
+    const hit = this.aimRay(spread, range)
+    const dir = this.ray.ray.direction
+    const m = this.muzzle('pi', _m)
+    if (hit) _e.copy(hit.point)
+    else _e.copy(this.ray.ray.origin).addScaledVector(dir, range)
+    this.fx.tracer(m, _e)
+    this.fx.muzzle(m, fp ? 0.05 : 0.25, fp ? 1.2 : 6)
+    this.bloom = Math.min(1, this.bloom + 0.35)
+    this.shake(0.18)
+    weapon.recoil(0.7)
+    if (hit) this.resolveHit(hit, dir, WEAPONS.pi.damage, KNOCK.pi, 'pi')
+    weapon.shotHook?.bullet?.('pi', m, _e, hit?.object ?? null, WEAPONS.pi.damage)
+  }
+
+  /**
+   * Knife: a stab from the chest along the view, ~2 m. Someone close in front of him who
+   * the ray just misses still counts (a melee cone). From behind (he faces away) it is a
+   * frag (KNIFE_BACK), else WEAPONS.kn.damage.
+   */
+  private stab() {
+    const { weapon, player } = this.d
+    this.stabT = 0.001
+    const range = WEAPONS.kn.range!
+    camera.updateMatrixWorld()
+    camera.getWorldDirection(_d)
+    _o.copy(player.position)
+    _o.y += player.isProne ? 0.35 : 1.25
+    this.ray.set(_o, _d)
+    this.ray.far = range
+    const list = weapon.collectHitList(this.list)
+    let hit: THREE.Intersection | null = this.ray.intersectObjects(list, true)[0] ?? null
+    // the cone: the nearest other player within reach and ~40° of where he looks
+    if (!hit || !weapon.shotHook?.claims(hit.object)) {
+      const bodies = this.collectBodies()
+      let best = range + 0.5
+      _v.copy(_d).setY(0).normalize()
+      for (const b of bodies) {
+        b.getWorldPosition(_p)
+        _c.subVectors(_p, _o).setY(0)
+        const dist = _c.length()
+        if (dist > best || Math.abs(_p.y - _o.y) > 1.4) continue
+        if (dist > 0.05 && _c.normalize().dot(_v) < 0.75) continue
+        if (hit && hit.distance < dist) continue
+        best = dist
+        hit = { object: b, point: _p.clone(), distance: dist } as THREE.Intersection
+      }
+    }
+    if (!hit) { this.lastStab.hit = ''; this.lastStab.back = false; this.lastStab.damage = 0; this.shake(0.08); return }
+    // from behind: the one he stabs faces (almost) the same way as the stab
+    let back = false
+    const yaw = weapon.shotHook?.yawOf?.(hit.object)
+    if (yaw !== undefined && yaw !== null) {
+      _c.subVectors(hit.point, _o).setY(0).normalize()
+      back = Math.sin(yaw) * _c.x + Math.cos(yaw) * _c.z > 0.35
+    }
+    const damage = back ? KNIFE_BACK : WEAPONS.kn.damage
+    _d.subVectors(hit.point, _o).normalize()
+    // a blade leaves sparks, not a scorch mark
+    this.resolveHit(hit, _d, damage, KNOCK.kn, 'kn', back, false)
+    this.lastStab.hit = weapon.shotHook?.claims(hit.object) ? 'player' : weapon.targets.targetOf(hit.object) ? 'target' : 'world'
+    this.lastStab.back = back
+    this.lastStab.damage = damage
+    if (back) this.hud.message('Backstab', 900)
+    this.shake(0.25)
+    weapon.shotHook?.bullet?.('kn', _o, hit.point, hit.object, damage, back)
+  }
+
+  /** Sniper: dead on when scoped and still, wide from the hip, worse on the move */
+  sniperSpread() {
+    const [lo, hi] = WEAPONS.sn.spread!
+    const v = this.d.player.velocity
+    const move = Math.min(1, Math.hypot(v.x, v.z) / 6)
+    const scoped = this.scope?.on ? 1 : 0
+    return scoped ? lo + move * 0.018 : hi + move * 0.03
+  }
+
+  /**
+   * One sniper round: hitscan to 250 m from the crosshair, the slug and trail drawn from
+   * the muzzle, a big flash, a kick that lifts the aim. A hit above HEAD_FROM on someone
+   * is a head hit (SNIPER_HEAD: a frag).
+   */
+  private fireSniper() {
+    const { weapon } = this.d
+    const fp = weapon.isFirstPerson
+    this.snFx ??= new SniperFx(scene)
+    const hit = this.aimRay(this.sniperSpread(), SNIPER_RANGE)
+    const dir = this.ray.ray.direction
+    const m = this.muzzle('sn', _m)
+    if (hit) _e.copy(hit.point)
+    else _e.copy(this.ray.ray.origin).addScaledVector(dir, SNIPER_RANGE)
+    this.snFx.shot(m, _e)
+    const scoped = !!this.scope?.on
+    // in the scope the muzzle is out of view: no flash in the eye, a little light only
+    this.fx.muzzle(m, fp ? (scoped ? 0.01 : 0.11) : 0.75, fp ? 2 : 22)
+    this.fx.puff(m, _o.set(0, 0.25, 0), 0.25, 0.7)
+    this.shake(0.75)
+    weapon.recoil(1.3)
+    // the muzzle climbs: first person pitch up is +, the third-person orbit's is −
+    if (!this.reduceMotion || scoped) {
+      const kick = scoped ? 0.012 : 0.03
+      cam.pitch = fp ? Math.min(1.45, cam.pitch + kick) : Math.max(-Math.PI / 6, cam.pitch - kick)
+    }
+    let damage = WEAPONS.sn.damage
+    let head = false
+    let who = ''
+    if (hit) {
+      const remote = weapon.shotHook?.claims(hit.object) ?? false
+      if (remote) {
+        // hit capsules stand on the feet, CHARACTER_HEIGHT tall, centred half way up
+        hit.object.getWorldPosition(_p)
+        head = hit.point.y - (_p.y - CHARACTER_HEIGHT / 2) >= HEAD_FROM
+        if (head) damage = SNIPER_HEAD
+        who = 'player'
+      } else if (weapon.targets.targetOf(hit.object)) who = 'target'
+      this.resolveHit(hit, dir, damage, KNOCK.sn, 'sn', head)
+    }
+    this.lastSniper.dist = +_e.distanceTo(m).toFixed(1)
+    this.lastSniper.head = head
+    this.lastSniper.damage = hit ? damage : 0
+    this.lastSniper.hit = who
+    if (head) this.hud.message('Headshot', 900)
+    weapon.shotHook?.bullet?.('sn', m, _e, hit?.object ?? null, damage, head)
+  }
+
   /** What one bullet does where it lands (by material) */
-  private resolveHit(hit: THREE.Intersection, dir: THREE.Vector3, damage: number, knock: number) {
+  private resolveHit(hit: THREE.Intersection, dir: THREE.Vector3, damage: number, knock: number, w: WeaponId = 'mg', head = false, scorch = true) {
     const { weapon } = this.d
     if (hit.face) _n.copy(hit.face.normal).transformDirection(hit.object.matrixWorld)
     else _n.copy(dir).negate()
     const target = weapon.targets.targetOf(hit.object)
+    const dmg = damageables.of(hit.object)
+    emitHit({ object: hit.object, target: dmg, damage, weapon: w, point: hit.point, dir, head, splash: false,
+      kind: dmg ? 'damageable' : target ? 'target' : weapon.shotHook?.claims(hit.object) ? 'player' : 'world' })
+    if (dmg) {
+      weapon.effects.impact(hit.point, _n, null)
+      weapon.hitMark = 0.18
+      return
+    }
     if (target) {
       weapon.effects.impact(hit.point, _n, null)
       this.damageTarget(target, damage, hit.point, dir)
@@ -351,7 +559,7 @@ export class Arsenal {
       return
     }
     const r = this.physics.hit(hit.object, dir, knock)
-    if (r === 'react') weapon.effects.impact(hit.point, _n, null)
+    if (r === 'react' || !scorch) weapon.effects.impact(hit.point, _n, null)
     else weapon.effects.impact(hit.point, _n, hit.object)
   }
 
@@ -426,6 +634,17 @@ export class Arsenal {
       if (dist > s.radius + 0.3) continue
       this.damageTarget(t, s.damage * (1 - dist / (s.radius + 0.3)) + 30, _p, _d.subVectors(_p, at).normalize())
     }
+    // damageables (vehicles…) in reach, own blasts only (others' are theirs to report)
+    if (own) {
+      for (const dm of damageables.list) {
+        if (!(dm.alive?.() ?? true)) continue
+        dm.root.getWorldPosition(_p)
+        const dist = _p.distanceTo(at)
+        if (dist > s.radius + 0.5) continue
+        emitHit({ object: dm.root, target: dm, damage: Math.round(s.damage * (1 - dist / (s.radius + 0.5))), weapon: w, point: _p.clone(),
+          dir: _d.subVectors(_p, at).normalize().clone(), head: false, splash: true, kind: 'damageable' })
+      }
+    }
     // the local player: pushed away from the blast (up more than sideways)
     _p.copy(player.position).y += 0.9
     const dist = _p.distanceTo(at)
@@ -444,6 +663,14 @@ export class Arsenal {
   }
 
   // ---------- multiplayer: what others do ----------
+  /** Someone's sniper round: the slug, the trail, a flash at their muzzle */
+  remoteSniper(o: THREE.Vector3, e: THREE.Vector3) {
+    this.snFx ??= new SniperFx(scene)
+    this.snFx.shot(o, e)
+    this.fx.muzzle(o, 0.6, 14)
+    this.d.weapon.effects.impact(e, _d.subVectors(o, e).normalize(), null)
+  }
+
   /** Someone's machinegun bullet */
   remoteBullet(o: THREE.Vector3, e: THREE.Vector3) {
     this.fx.tracer(o, e)
@@ -471,12 +698,16 @@ export class Arsenal {
   resetLoadout() {
     this.owned.clear()
     this.owned.add('rail')
+    for (const id of ORDER) if (WEAPONS[id].always) this.owned.add(id)
+    this.mag.pi = WEAPONS.pi.mag
     this.current = 'rail'
     this.last = 'rail'
     this.mag.mg = WEAPONS.mg.mag
     this.mag.rl = WEAPONS.rl.mag
-    this.reserve.mg = this.reserve.rl = this.reserve.gr = 0
+    this.mag.sn = WEAPONS.sn.mag
+    this.reserve.mg = this.reserve.rl = this.reserve.gr = this.reserve.sn = 0
     this.reloadT = -1
+    this.scope?.drop()
   }
 
   shake(amount: number) {
@@ -525,7 +756,7 @@ export class Arsenal {
     if (this.throwT > 0) { this.throwT += dt / 0.35; if (this.throwT >= 1) this.throwT = 0 }
     const w = this.current
     if (this.reloadT >= 0) {
-      if (!holding || w === 'rail' || w === 'gr') this.reloadT = -1
+      if (!holding || w === 'rail' || w === 'gr' || w === 'kn') this.reloadT = -1
       else {
         this.reloadT += dt
         if (this.reloadT >= WEAPONS[w].reload) {
@@ -545,8 +776,24 @@ export class Arsenal {
     if (!holding) this.held = false
     this.bloom = Math.max(0, this.bloom - dt * (this.held ? 0.6 : 2.2))
 
+    // sniper: the bolt is worked between shots (turned up, drawn back, home again)
+    const bolt = this.boltProgress()
+    if (this.bolts.length) {
+      const k = Math.sin(bolt * Math.PI)
+      for (const b of this.bolts) { b.rotation.x = -1.1 * Math.min(1, k * 2); b.position.x = 0.12 + 0.09 * Math.max(0, k * 2 - 1) }
+    }
     // first person: hands follow the viewmodel
-    if (holding) this.hands.update(dt, w, this.reloadProgress(), this.throwT, w === 'rail' ? null : VM_SHIFT)
+    // knife: the stab, on both models (forward and back, a little twist)
+    if (this.stabT > 0) { this.stabT += dt / STAB_TIME; if (this.stabT >= 1) this.stabT = 0 }
+    if (this.blades.length) {
+      const k = this.stabT > 0 ? Math.sin(this.stabT * Math.PI) : 0
+      for (const b of this.blades) { b.position.x = 0.24 - 0.32 * k; b.position.y = -0.08 + 0.05 * k; b.rotation.x = 0.5 * k }
+    }
+    // third person: short weapons held out in front
+    const hold = holding ? HOLD[w] : undefined
+    weapon.holdForward = hold?.forward ?? 0
+    weapon.foreAt = hold?.fore ?? null
+    if (holding) this.hands.update(dt, w, this.reloadProgress(), this.throwT, w === 'rail' ? null : vmShift(w), bolt, w === 'kn' ? this.stabT : 0)
 
     // grenade: the throw arc
     const arc = holding && w === 'gr' && !weapon.holstered && this.reserve.gr > 0 && !weapon.disabled
@@ -557,6 +804,10 @@ export class Arsenal {
 
     this.projectiles.update(dt)
     this.fx.update(dt)
+    this.snFx?.update(dt)
+    this.updatePistolZoom(holding)
+    this.updateScope(dt, holding)
+    this.updateFall(dt)
     this.physics.update(dt)
     this.pickups.update(dt, player.position, !this.health.dead && !this.spectator, (p) => this.take(p))
 
@@ -571,6 +822,56 @@ export class Arsenal {
     }
 
     this.updateHud(dt, holding)
+  }
+
+  /** 0..1 through the sniper's bolt cycle after a shot (0 when not working it) */
+  private boltProgress() {
+    if (this.current !== 'sn' || this.cooldown <= 0 || this.reloadT >= 0 || this.switchT < 1) return 0
+    const k = 1 - this.cooldown / WEAPONS.sn.cooldown
+    return k < BOLT_FROM || k > BOLT_TO ? 0 : (k - BOLT_FROM) / (BOLT_TO - BOLT_FROM)
+  }
+
+  /** Pistol: aiming zooms in only a little (WeaponDef.adsFov; third person a touch under its 60°) */
+  private updatePistolZoom(holding: boolean) {
+    const def = WEAPONS.pi
+    if (holding && this.current === 'pi') {
+      aimHook.fov = this.d.weapon.isFirstPerson ? def.adsFov! : Math.min(def.adsFov!, 48)
+      this.pistolZoom = true
+    } else if (this.pistolZoom && (this.current !== 'pi' || rig.ads <= 0.001 || !holding)) {
+      if (!this.scope || this.scope.idle) aimHook.fov = null
+      this.pistolZoom = false
+    }
+  }
+
+  /** The scope: up while aiming with the sniper; hides the viewmodel while it is */
+  private updateScope(dt: number, holding: boolean) {
+    const sc = this.scope
+    if (!sc) return
+    const { weapon, player } = this.d
+    const ready = holding && this.current === 'sn' && !weapon.holstered && !weapon.disabled && !this.health.dead && this.switchT >= 1
+    if (!ready && sc.idle) return
+    sc.update(dt, {
+      ready, aiming: weapon.aiming, ads: rig.ads,
+      speed: Math.hypot(player.velocity.x, player.velocity.z),
+      crouching: (player as { isCrouching?: boolean }).isCrouching === true, prone: player.isProne,
+    })
+    if (sc.on) weapon.models.viewGroup.visible = false
+  }
+
+  /** Fall damage: a hard landing costs health the way a hit does (offline here; online the server's) */
+  private updateFall(dt: number) {
+    const { player } = this.d
+    if (this.spectator || this.health.dead) { this.fall.reset(player.position); return }
+    const p = player as typeof player & { gravity?: number }
+    const exempt = !!this.d.carried?.()
+    const h = this.fall.update(dt, { position: p.position, velocity: p.velocity, isGrounded: p.isGrounded, gravity: p.gravity ?? -20 }, exempt,
+      (pos) => inMapWater(mapHooks.active?.water, pos))
+    const dmg = fallDamage(h)
+    if (dmg <= 0) return
+    this.shake(Math.min(1, 0.45 + dmg / 120))
+    this.d.weapon.recoil(0.8)
+    this.health.damage(Math.min(dmg, 999), 'fall')
+    if (this.health.server) this.d.weapon.shotHook?.fell?.(Math.min(dmg, 100))
   }
 
   /** 0..1 while reloading this weapon, else 0 */
@@ -615,6 +916,7 @@ export class Arsenal {
     }
     const isNew = !this.owned.has(w)
     if (!isNew && this.reserve[w] >= def.max) return false
+    if (w === 'sn') this.scope ??= new Scope()
     this.owned.add(w)
     this.reserve[w] = Math.min(def.max, this.reserve[w] + p.amount)
     if (isNew && w !== 'gr') this.mag[w] = def.mag
@@ -635,9 +937,16 @@ export class Arsenal {
       o.hint = 'Click to throw'
       o.low = this.reserve.gr <= LOW.gr
       o.reload = 0
+    } else if (w === 'kn') {
+      o.count = ''
+      o.hint = 'Click to stab'
+      o.low = false
+      o.reload = 0
     } else {
       o.count = this.reloadT >= 0 ? '–' : String(this.mag[w])
-      o.hint = `/ ${this.reserve[w]}`
+      o.hint = `/ ${this.reserve[w] === Infinity ? '∞' : this.reserve[w]}`
+      // sniper: the scope's zoom while it is up
+      if (w === 'sn' && this.scope?.on) o.hint += ` · ×${this.scope.power}`
       o.low = this.mag[w] <= LOW[w]
       o.reload = this.reloadT >= 0 ? Math.min(1, this.reloadT / def.reload) : 0
     }
@@ -646,7 +955,8 @@ export class Arsenal {
 
   private updateHud(dt: number, holding: boolean) {
     const { weapon } = this.d
-    const show = !this.spectator && (holding || this.owned.size > 0 || this.health.hp < 100 || this.health.server || this.health.dead)
+    // the pistol and the knife are always owned: they do not make the HUD show on their own
+    const show = !this.spectator && (holding || this.picked() > 0 || this.health.hp < 100 || this.health.server || this.health.dead)
     this.hud.show(show)
     this.hud.update(dt)
     if (show) {
@@ -655,6 +965,8 @@ export class Arsenal {
         s.owned = this.owned.has(id)
         if (id === 'rail') { s.ammo = s.owned ? weapon.ammo : null; s.low = weapon.ammo <= LOW.rail }
         else if (id === 'gr') { s.ammo = s.owned ? this.reserve.gr : null; s.low = this.reserve.gr <= 0 }
+        else if (id === 'kn') { s.ammo = null; s.low = false }
+        else if (id === 'pi') { s.ammo = this.mag.pi; s.low = this.mag.pi <= LOW.pi }
         else { const n = this.mag[id] + this.reserve[id]; s.ammo = s.owned ? n : null; s.low = n <= LOW[id] }
       }
       this.hud.set(this.health.hp, this.health.armor, holding ? this.current : '', this.slots)

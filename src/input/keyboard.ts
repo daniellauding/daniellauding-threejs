@@ -4,6 +4,7 @@ import type { AnimationDef } from '../emotes'
 import type { InteractionManager } from '../interactable'
 import { canvas, camera, sceneObjects } from '../scene'
 import { addChatMessage, isChatActive } from '../ui/chat'
+import { aimHook } from './aimHook'
 
 // --- Camera (WoW-style: mouse always controls camera, not character) ---
 export const cam = {
@@ -227,7 +228,7 @@ function firstPerson() {
 /** Mouse look: up = look up in first person; in third person the orbit keeps its feel */
 function lookBy(dx: number, dy: number, yawTarget: 'yaw' | 'alt') {
   // aiming down sights: slower look, for fine aim
-  const s = 0.003 * (aiming ? 0.55 : 1)
+  const s = 0.003 * (aiming ? 0.55 : 1) * aimHook.look
   if (yawTarget === 'yaw') cam.yaw -= dx * s
   else altYawOffset -= dx * s
   if (firstPerson()) cam.pitch = THREE.MathUtils.clamp(cam.pitch - dy * s, -FP_PITCH, FP_PITCH)

@@ -1,6 +1,7 @@
 import { canvas } from '../scene'
 import { openChat } from '../ui/chat'
 import { keys, cam, zoomBy, isFpsMode } from './keyboard'
+import { aimHook } from './aimHook'
 
 // --- On-screen controls (work with touch AND mouse) ---
 export const joystick = { x: 0, y: 0, active: false, touchId: -1 }
@@ -126,7 +127,7 @@ export function initTouch() {
     if (e.targetTouches.length >= 2) return // pinching: don't also turn the camera
     for (const touch of Array.from(e.changedTouches)) {
       if (touch.identifier === lookTouch.id) {
-        const sensitivity = 0.004
+        const sensitivity = 0.004 * aimHook.look
         const dx = touch.clientX - lookTouch.lastX
         const dy = touch.clientY - lookTouch.lastY
         cam.yaw -= dx * sensitivity

@@ -10,6 +10,7 @@ import { ShotEffects } from './effects'
 import { Targets } from './targets'
 import type { Arsenal } from './arsenal'
 import type { WeaponId } from './defs'
+import { damageables, emitHit } from './damage'
 
 /**
  * The rifle as a weapon (Quake railgun feel).
@@ -114,8 +115,12 @@ export interface ShotHook {
   /** true when the hit object is the hook's: the weapon then only shows the impact */
   claims(obj: THREE.Object3D): boolean
   fired(muzzle: THREE.Vector3, end: THREE.Vector3, hit: THREE.Object3D | null): void
-  /** Optional (weapons 2): a bullet of another hitscan weapon */
-  bullet?(w: WeaponId, muzzle: THREE.Vector3, end: THREE.Vector3, hit: THREE.Object3D | null, damage: number): void
+  /** Optional (weapons 2): a bullet of another hitscan weapon (sniper: `head` when it hit a head) */
+  bullet?(w: WeaponId, muzzle: THREE.Vector3, end: THREE.Vector3, hit: THREE.Object3D | null, damage: number, head?: boolean): void
+  /** Optional: a landing hurt the local player this much (multiplayer: the server owns hp) */
+  fell?(damage: number): void
+  /** Optional: the body yaw of the player/bot a hit object belongs to (knife: from behind?) */
+  yawOf?(obj: THREE.Object3D): number | undefined
   /** Optional: a rocket or grenade left the hand */
   launched?(w: WeaponId, origin: THREE.Vector3, velocity: THREE.Vector3): void
   /** Optional: one of our rockets or grenades went off here */
@@ -190,6 +195,13 @@ export class Weapon {
   disabled = false
   /** Third person: face the crosshair whenever a weapon is out (Fortnite-style strafe) */
   strafeOut = true
+  /**
+   * Third person, set per weapon by the arsenal: hold it this far further forward (m; a
+   * pistol or a knife is held out, not shouldered) and put the left hand at this X on the
+   * rifle frame instead of the forend (null: the rifle's forend)
+   */
+  holdForward = 0
+  foreAt: number | null = null
   private hudLabel: HTMLSpanElement | null = null
 
   constructor(deps: WeaponDeps) {
@@ -290,7 +302,13 @@ export class Weapon {
       if (hit.face) _n.copy(hit.face.normal).transformDirection(hit.object.matrixWorld)
       else _n.copy(this.raycaster.ray.direction).negate()
       const target = this.targets.targetOf(hit.object)
-      if (target) {
+      const dmg = damageables.of(hit.object)
+      emitHit({ object: hit.object, target: dmg, damage: 100, weapon: 'rail', point: hit.point, dir: this.raycaster.ray.direction, head: false, splash: false,
+        kind: dmg ? 'damageable' : target ? 'target' : this.shotHook?.claims(hit.object) ? 'player' : 'world' })
+      if (dmg) {
+        this.effects.impact(hit.point, _n, null)
+        this.hitMarkT = 0.18
+      } else if (target) {
         this.targets.shatter(target, hit.point, this.raycaster.ray.direction)
         this.effects.impact(hit.point, _n, null)
         this.hitMarkT = 0.18
@@ -333,11 +351,12 @@ export class Weapon {
     }
   }
 
-  /** Everything a shot can hit right now (targets, other players, shapes, loose items, floor) */
+  /** Everything a shot can hit right now (targets, other players, damageables, shapes, loose items, floor) */
   collectHitList(list: THREE.Object3D[]) {
     list.length = 0
     this.targets.collectAlive(list)
     this.shotHook?.collect(list)
+    damageables.collect(list)
     for (const o of sceneObjects) list.push(o)
     for (const it of this.deps.interactions.items) if (!it.isActive && it.model) list.push(it.model)
     if (ground.visible) list.push(ground) // hidden under a loaded map: its own floor counts (and has holes)
@@ -464,7 +483,9 @@ export class Weapon {
     const center = _c.lerp(_a, k)
     // recoil: straight back along the barrel
     center.addScaledVector(_b.set(1, 0, 0).applyQuaternion(_q), 0.07 * this.kick)
-    const foreX = THREE.MathUtils.lerp(-0.03, P_FORE.x, k)
+    // a short weapon (pistol, knife) is held out in front instead of in the shoulder
+    if (this.holdForward) center.addScaledVector(_b.set(-1, 0, 0).applyQuaternion(_q), this.holdForward * k)
+    const foreX = this.foreAt ?? THREE.MathUtils.lerp(-0.03, P_FORE.x, k)
     // Some poses (the hold clip twists the torso) put the left shoulder out of
     // reach of the forend: slide the rifle towards it until the hand can get there
     if (b.LeftForeArm && b.LeftHand) {

@@ -114,6 +114,10 @@ body.q-hud-on #instructions {
   border-color: #ffcc88;
   background: rgba(255, 204, 136, 0.16);
 }
+/* map-only weapons (the sniper): no slot until he has one, so the HUD is unchanged elsewhere */
+.q-slot.q-opt:not(.owned) {
+  display: none;
+}
 .q-slot:focus-visible {
   outline: 2px solid #6bc4ff;
   outline-offset: 1px;
@@ -222,5 +226,29 @@ body.q-hud-on #instructions {
 @media (prefers-reduced-motion: reduce) {
   #weapon-crosshair[data-w="mg"]::before {
     transition: none;
+  }
+}
+
+/* narrow phones: only the weapons he has (pistol and knife always), and the slots go to a
+   second row rather than off the screen when he has many; the 44 px buttons stay */
+@media (max-width: 440px) {
+  #q-hud {
+    flex-wrap: wrap;
+    justify-content: center;
+    row-gap: 4px;
+    max-width: calc(100vw - 16px);
+  }
+  .q-slots {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+  .q-slot:not(.owned) {
+    display: none;
+  }
+}
+/* mid widths: with seven slots the bar would reach the ammo panel in the corner */
+@media (min-width: 769px) and (max-width: 1140px) {
+  .q-slot {
+    width: 46px;
   }
 }

@@ -179,6 +179,36 @@ Longshot in the same browser, the editor, and back to the playground. Screenshot
 `qa/sommardal/` (overview from the air, plan, the village at eye level, the view from the stand,
 the jeep).
 
+## Time of day and weather (opt-in)
+
+Independent of the map (`src/env`): a **time** (Auto, Day, Dusk, Night, Day–night cycle) and a
+**weather** (Auto, Clear, Rain, Storm, Winter, Snowfall) that combine, e.g. night + rain.
+
+- **Picking:** the Esc menu's two buttons (`Time: …`, `Weather: …`; click cycles, shift-click goes
+  back; remembered in localStorage `gubbe-env`), `?env=night`, `?env=night+rain` (for that visit,
+  not saved), `/weather night rain`, `/weather auto`.
+- **Auto** = the map's own: its `env` field if it has one, otherwise its sky as before and clear
+  weather. Nothing loads or changes until something else is picked, so the default look is the
+  published one.
+- **A map's `env`** (any format version, optional): `env: 'night'`, `'snow'`, `'dusk+rain'` — what
+  players on Auto see. `validateMap` checks the words. Visual only; the server ignores it.
+- **What each does:** Day/Dusk/Night use the map skies' presets (`SKIES` noon/dusk/night) for fog,
+  sky, sun, ambient and hemisphere light (the sun keeps its direction, so shadows still fit).
+  Night adds stars on the dome and a soft vignette. Rain/storm/snowfall grey and darken what the
+  time gives, close the fog in (a large map's mountains go into it) and add drops or flakes; the
+  ground gets wet (darker, glossier tops) or snowy (white on surfaces facing up, a light frost on
+  the rest); storm sways the kit's leaves and flashes lightning (ambient, hemisphere and sky light
+  up for a moment; weaker and single with reduced motion). Winter and snowfall freeze the map's
+  water to still ice. Cycle runs a whole day and night in 12 minutes.
+- **Cost:** no new lights. Drops are one `Points` draw call in a box round the camera, moved on the
+  GPU (a third as many on touch devices); stars one more. The snow/wet patch is a few lines in the
+  map materials' shaders, installed the first time it is needed, a no-op at zero.
+- **Multiplayer:** local to each player. A map's `env` is the same for everyone on it.
+- **QA:** `node scripts/env-themes.test.mjs` (parsing, Auto over a map's env) and
+  `SCENE_URL=… [BASE_URL=<the published build>] node scripts/weather-qa.mjs` (every theme on
+  Sommardal and Arena 1, menu, saving, `?env=`, a map's env, lightning, ice, touch, fps; screenshots
+  in `qa/weather/`).
+
 ## How it fits in
 
 ```

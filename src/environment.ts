@@ -319,8 +319,18 @@ export function switchEnvironment(envType: EnvironmentType) {
   }
 }
 
+/**
+ * A layer drawn over the atmosphere (src/env: time of day, weather). Whatever
+ * captures, replaces or restores the atmosphere takes it off first, so it works
+ * on the clean look; the layer puts itself back on afterwards. Null: none loaded.
+ */
+export const atmosphereLayer = {
+  clear: null as null | (() => void),
+}
+
 /** The sky part of a preset: fog, sky dome colours, the sun (shared by environments and maps) */
 export function applySky(config: Pick<EnvironmentConfig, 'fogColor' | 'fogDensity' | 'skyTopColor' | 'skyBottomColor' | 'sunColor' | 'sunIntensity' | 'sunPosition'>) {
+  atmosphereLayer.clear?.()
   // Update fog
   scene.fog = new THREE.FogExp2(config.fogColor, config.fogDensity)
 
@@ -354,6 +364,7 @@ export interface AtmosphereSnapshot {
 }
 
 export function captureAtmosphere(): AtmosphereSnapshot {
+  atmosphereLayer.clear?.()
   const c = dirLight.shadow.camera
   return {
     fog: scene.fog,
@@ -366,6 +377,7 @@ export function captureAtmosphere(): AtmosphereSnapshot {
 }
 
 export function restoreAtmosphere(a: AtmosphereSnapshot) {
+  atmosphereLayer.clear?.()
   scene.fog = a.fog
   scene.background = a.background
   const col = sky.geometry.attributes.color

@@ -285,8 +285,8 @@ check('V front view: camera in front looking back at him, no shoulder offset', f
 await shot('reg-front-view')
 await ev(`await tap('KeyV'); await wait(300)`)
 // Tab modes
-const tab = await ev(`await tap('Tab'); await wait(200); const classic = document.getElementById('chat-log').textContent.includes('Classic mode'); await tap('Tab'); await wait(400); const fps = !G.cam.thirdPerson; await tap('Tab'); await wait(400); return { classic, fps, back: G.cam.thirdPerson }`)
-check('Tab cycles Free → Classic → FPS → Free', tab.classic && tab.back, tab)
+const tab = await ev(`await tap('KeyM'); await wait(200); const classic = document.getElementById('chat-log').textContent.includes('Classic mode'); await tap('KeyM'); await wait(400); const fps = !G.cam.thirdPerson; await tap('KeyM'); await wait(400); return { classic, fps, back: G.cam.thirdPerson }`)
+check('M cycles Free → Classic → FPS → Free', tab.classic && tab.back, tab)
 // F FPS
 const ff = await ev(`await tap('KeyF'); await wait(400); const a = !G.cam.thirdPerson && G.tps.rig.fp === 1; await tap('KeyF'); await wait(400); return { a, b: G.cam.thirdPerson && G.tps.rig.fp === 0 }`)
 check('F toggles FPS and back', ff.a && ff.b, ff)

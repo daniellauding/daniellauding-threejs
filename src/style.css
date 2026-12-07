@@ -734,3 +734,90 @@ a.menu-btn[hidden] {
   color: #fff; font: 700 13px/1 system-ui, sans-serif; letter-spacing: .06em; touch-action: manipulation;
 }
 #touch-aim .ta-btn.on { background: rgba(255, 196, 90, 0.9); color: #1a1a1a; border-color: transparent; }
+
+/* --- Click to play (the mouse was released with Esc) --- */
+#play-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 40;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+#play-overlay.hidden {
+  display: none;
+}
+#play-overlay .play-pill {
+  padding: 10px 20px;
+  border-radius: 999px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(10px);
+  color: rgba(255, 255, 255, 0.9);
+  font: 500 14px system-ui, sans-serif;
+  cursor: pointer;
+}
+
+/* --- Fullscreen button (top right; the kill feed moves below it) --- */
+#fullscreen-btn {
+  position: fixed;
+  top: 12px;
+  right: 12px;
+  z-index: 25;
+  width: 36px;
+  height: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.15);
+  background: rgba(0, 0, 0, 0.45);
+  backdrop-filter: blur(8px);
+  color: rgba(255, 255, 255, 0.85);
+  cursor: pointer;
+}
+#fullscreen-btn:hover {
+  background: rgba(0, 0, 0, 0.65);
+  color: #fff;
+}
+#fullscreen-btn:focus-visible {
+  outline: 2px solid rgba(255, 255, 255, 0.8);
+  outline-offset: 2px;
+}
+body.has-fullscreen-btn #mp-feed {
+  top: 56px;
+}
+
+/* Esc menu "Game" section */
+.menu-game {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.menu-game[hidden] {
+  display: none;
+}
+.menu-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+.menu-btn:disabled:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+.menu-note {
+  color: rgba(255, 255, 255, 0.6);
+  font-size: 12px;
+  max-width: 220px;
+}
+.menu-note[hidden] {
+  display: none;
+}
+
+/* the key hints wrap instead of running off a narrower window */
+#instructions {
+  width: max-content;
+  max-width: calc(100vw - 32px);
+  white-space: normal;
+  text-align: center;
+}

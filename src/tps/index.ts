@@ -4,7 +4,7 @@ import type { Interactable, InteractionManager } from '../interactable'
 import type { Weapon } from '../weapon'
 import type { PlayerState } from '../loop'
 import { scene } from '../scene'
-import { actionHooks, isAiming, isFpsMode, cam } from '../input/keyboard'
+import { actionHooks, isAiming, isFpsMode, isLookAiming, getAltPitchOffset, cam } from '../input/keyboard'
 import { MountSystem } from './mount'
 import { Stable } from './stable'
 import { motion, mountState } from './state'
@@ -121,7 +121,9 @@ export function tpsFacing() {
   if (vx * vx + vz * vz > 1) player.facingYaw = Math.atan2(vx, vz)
   // starting off (or turning back through a standstill): the input, at once
   else if (moveDir.lengthSq() > 0.01) player.facingYaw = Math.atan2(moveDir.x, moveDir.z)
-  if (weapon.facesCamera()) player.facingYaw = cam.yaw + Math.PI
+  // facing the crosshair (aiming, just fired, or the right-button zoom without the rifle);
+  // the model turns there smoothly (character.setRotation)
+  if (weapon.facesCamera() || isLookAiming()) player.facingYaw = cam.yaw + Math.PI
 }
 
 let slideK = 0
@@ -138,9 +140,9 @@ export function tpsCamera(dt: number, altYaw: number, speed: number) {
   feet.copy(player.position)
   const eye = mount.mounted ? mount.riderOffset() + 1.48 : player.height
   const hide = updateCamera(dt, {
-    feet, eyeHeight: eye, altYaw,
+    feet, eyeHeight: eye, altYaw, altPitch: getAltPitchOffset(),
     holdingRifle: weapon.holding,
-    aiming: isAiming() && weapon.holding && !mount.mounted,
+    aiming: ((isAiming() && weapon.holding) || isLookAiming()) && !mount.mounted,
     sprinting: player.isSprinting,
     sliding: motion.phase === 'slide',
     mounted: mount.mounted,

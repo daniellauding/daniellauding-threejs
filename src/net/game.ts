@@ -28,7 +28,7 @@ export interface MultiplayerDeps extends LocalRefs {
 }
 
 const ROOM = 'arena'
-const SCORE_KEYS = new Set(['Backquote', 'KeyP'])
+const SCORE_KEYS = new Set(['Tab', 'Backquote', 'KeyP'])
 
 export async function initMultiplayer(deps: MultiplayerDeps) {
   const lobby = new Lobby()
@@ -513,6 +513,7 @@ class Session {
   private onKey(e: KeyboardEvent, down: boolean) {
     if (isChatActive()) return
     if (SCORE_KEYS.has(e.code)) {
+      if (e.code === 'Tab') e.preventDefault()
       if (down && !e.repeat) this.hud.renderScore([...this.players.values()], this.top, this.selfId, this.scoreOpts())
       this.hud.showScore(down)
       return

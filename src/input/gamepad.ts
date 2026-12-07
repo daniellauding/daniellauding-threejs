@@ -1,7 +1,7 @@
 import { addChatMessage, handleChatCommand, showSpeechBubble } from '../ui/chat'
 import { emotePanel } from '../ui/emotePanel'
 import { toggleMenu, isMenuOpen, menuEl } from '../ui/menu'
-import { keys, cam, cycleCameraMode, actionHooks, holdingRifle, setAim, isAiming } from './keyboard'
+import { keys, cam, cycleCameraMode, turnView, actionHooks, holdingRifle, setAim, isAiming } from './keyboard'
 import { joystick } from './touch'
 
 // --- Gamepad support ---
@@ -66,9 +66,8 @@ export function pollGamepad() {
   const rx = Math.abs(gp.axes[2]) > deadzone ? gp.axes[2] : 0
   const ry = Math.abs(gp.axes[3]) > deadzone ? gp.axes[3] : 0
   if (rx !== 0 || ry !== 0) {
-    cam.yaw -= rx * 0.04
-    cam.pitch += ry * 0.04
-    cam.pitch = Math.max(-Math.PI / 6, Math.min(Math.PI / 2.2, cam.pitch))
+    // stick down tilts the view down in first and third person alike
+    turnView(rx * 0.04, ry * 0.04)
   }
 
   // Helper: detect button press (not hold)

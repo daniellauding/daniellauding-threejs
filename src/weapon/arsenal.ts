@@ -467,6 +467,15 @@ export class Arsenal {
     return l
   }
 
+  /** Offline "Respawn": every weapon he has gets a full magazine and full reserve */
+  refillAmmo() {
+    for (const id of this.owned) {
+      this.mag[id] = WEAPONS[id].mag
+      if (Number.isFinite(WEAPONS[id].max)) this.reserve[id] = WEAPONS[id].max
+    }
+    this.reloadT = -1
+  }
+
   /** Multiplayer respawn (Quake: back to the railgun) */
   resetLoadout() {
     this.owned.clear()

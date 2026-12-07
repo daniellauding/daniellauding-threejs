@@ -107,7 +107,7 @@ forward/down, knees open, the chest comes up a little; the model drops 0.42 m.
 
 ## Camera (`src/tps/camera.ts`)
 
-The orbit (drag, scroll 1.5–30 m, V, Tab, F, scroll-in = FPS) is unchanged. On top:
+The orbit (drag, scroll 1.5–30 m, V, M, F, scroll-in = FPS) is unchanged. On top:
 the right-shoulder offset (0.55 m) at orbit distances up to 6 m, fading out by
 12 m (always on while the rifle is held, never in front view); spring arm against
 the collision boxes (snaps in, eases out); ADS: FOV 60 → 42 (FPS 90 → 30) and arm

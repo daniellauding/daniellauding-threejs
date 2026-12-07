@@ -83,8 +83,8 @@ for (const v of variants) {
     await page.keyboard.press('KeyZ'); await page.waitForTimeout(300)
     // camera modes: Tab cycles free → classic → FPS → free; F toggles FPS
     const modes = []
-    for (let i = 0; i < 3; i++) { await page.keyboard.press('Tab'); await page.waitForTimeout(150); modes.push(await ev('return G.cam.thirdPerson')) }
-    r['Tab cycles camera modes (third person flags)'] = modes.join()
+    for (let i = 0; i < 3; i++) { await page.keyboard.press('KeyM'); await page.waitForTimeout(150); modes.push(await ev('return G.cam.thirdPerson')) }
+    r['M cycles camera modes (third person flags)'] = modes.join()
     await page.keyboard.press('KeyF'); await page.waitForTimeout(150)
     const fps = await ev('return !G.cam.thirdPerson')
     await page.keyboard.press('KeyF'); await page.waitForTimeout(150)

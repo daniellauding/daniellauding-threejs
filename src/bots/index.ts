@@ -152,6 +152,11 @@ class Bots {
     return this.bots
   }
 
+  /** Bots run offline only (online the server has no bots) */
+  get available() {
+    return !(this.d.weapon.shotHook && this.d.weapon.shotHook !== this.hook)
+  }
+
   /** QA: the navigation graph of the map they are on (null on the playground) */
   get navGraph() {
     return this.nav
@@ -450,6 +455,20 @@ class Bots {
     if (corner) corner.style.display = this.bots.length ? '' : 'none'
     this.hud.setCorner(this.players(), SELF, true, { mode: this.mode })
     if (this.hud.scoreOpen) this.hud.renderScore(this.players(), [], SELF, { mode: this.mode })
+  }
+
+  /**
+   * Tab held, offline: the scoreboard with him and the bots (also with no bots yet).
+   * Online the multiplayer layer owns it.
+   */
+  showScore(on: boolean) {
+    if (this.d.weapon.shotHook && this.d.weapon.shotHook !== this.hook) return
+    if (on) {
+      this.ensure()
+      this.refresh()
+      this.hud!.renderScore(this.players(), [], SELF, { mode: this.mode })
+    }
+    this.hud?.showScore(on)
   }
 
   private onKey(e: KeyboardEvent, down: boolean) {

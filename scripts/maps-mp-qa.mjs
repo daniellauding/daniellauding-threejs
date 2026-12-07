@@ -77,7 +77,7 @@ async function open(label, url, viewport = { width: 960, height: 600 }) {
     }
     ${code}
   })()`)
-  page.shot = (name) => page.screenshot({ path: path.join(OUT, `${name}.png`) })
+  page.shot = (name) => page.screenshot({ path: path.join(OUT, `${name}.png`), timeout: 60000 }).catch(() => console.log(`     (screenshot ${name} timed out)`))
   return page
 }
 

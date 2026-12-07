@@ -149,8 +149,9 @@ check('scroll in from a distance → first person → scroll out: back at that d
 
 // ---------- 5. scroll in to FPS after an orbit
 await reset(Math.PI / 2)
-const sc = await ev(`await drag(0, ${Math.round(ORBIT / 2)}, 0); await wait(300); const a = view()
-  for (let i = 0; i < 40 && G.cam.thirdPerson; i++) { C.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true })); await frame() }
+const sc = await ev(`await drag(0, ${Math.round(ORBIT / 2)}, 0); await wait(300); let a = view()
+  // (the orbit's own view tilts a little as it zooms in: compare with the last third-person frame)
+  for (let i = 0; i < 40 && G.cam.thirdPerson; i++) { a = view(); C.dispatchEvent(new WheelEvent('wheel', { deltaY: -120, bubbles: true, cancelable: true })); await frame() }
   await wait(500); const b = view(); return { fps: !G.cam.thirdPerson, dYaw: r2(Math.abs(wrap(b.yaw - a.yaw))), dPitch: r2(Math.abs(b.pitch - a.pitch)), body: r2(Math.abs(wrap(G.player.facingYaw - b.yaw))) }`)
 check('scroll in after orbit: view direction kept, he turns to it', sc.fps && sc.dYaw < 0.03 && sc.dPitch < 0.05 && sc.body < 0.1, sc)
 const scTurn = await ev(`const a = view(); await move(150, 0); await wait(100); return { dYaw: r2(wrap(view().yaw - a.yaw)) }`)
@@ -225,11 +226,11 @@ const realClick = async (button = 'left') => { await page.mouse.click(640, 420, 
   const near = await ev(`window.__lockCalls.length = 0; return { holding: G.weapon.holding, ammo: G.weapon.ammo }`)
   await realClick()
   const nearR = await ev(`return { calls: window.__lockCalls.length, raw: window.__lockCalls[0]?.unadjustedMovement === true, ammo: G.weapon.ammo }`)
-  check('shoulder range: a click on the view asks for the pointer lock (raw mouse) and does not fire', near.holding && nearR.calls >= 1 && nearR.raw && nearR.ammo === near.ammo, { near, nearR })
-  await ev(`window.__setLock(true)`)
+  check('shoulder range: a click on the view asks for the pointer lock (raw mouse) and still fires', near.holding && nearR.calls >= 1 && nearR.raw && nearR.ammo === near.ammo - 1, { near, nearR })
+  await ev(`window.__setLock(true); await wait(1200)`) // past the rifle's cooldown
   await realClick()
   const shot = await ev(`return { ammo: G.weapon.ammo }`)
-  check('captured: the next click fires', shot.ammo === near.ammo - 1, shot)
+  check('captured: the next click fires', shot.ammo === near.ammo - 2, shot)
   const look = await ev(`const a = view(); await move(150, 0); await wait(100); return { dYaw: r2(wrap(view().yaw - a.yaw)) }`)
   check('captured in third person: the mouse looks without a button held, right turns right', look.dYaw < -0.15, look)
   // Esc: the browser takes the lock away → click to play

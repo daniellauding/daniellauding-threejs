@@ -406,15 +406,11 @@ export function initKeyboard(deps: KeyboardDeps) {
   // Left- or right-drag = orbit camera. Plain left click = click objects.
   let leftDragDist = 0
   const holdingWeapon = () => interactions.activeItem?.config.type === 'hold' && !interactions.activeItem.config.carry
-  // A real click on the view where the mode wants the lock, without it: this click only
-  // takes the lock (no shot, no aim). Synthetic clicks cannot take it and act as before.
-  let lockClick = false
+  // A real click on the view where the mode wants the lock takes it, and still does what it
+  // does (fire, aim, throw). In FPS without the lock the click only captures (below), and
+  // after Esc the "click to play" layer takes the click. Synthetic clicks cannot lock.
   canvas.addEventListener('mousedown', (e) => {
-    lockClick = e.isTrusted && (e.button === 0 || e.button === 2) && !isPointerLocked() && !isChatActive() && wantsPointerLock()
-    if (lockClick) {
-      void lockPointer()
-      return
-    }
+    if (e.isTrusted && (e.button === 0 || e.button === 2) && !isPointerLocked() && !isChatActive() && wantsPointerLock()) void lockPointer()
     if (e.button === 0) {
       isLeftMouseDown = true
       leftDragDist = 0
@@ -493,7 +489,6 @@ export function initKeyboard(deps: KeyboardDeps) {
 
   // Left click = interact with objects OR shoot if holding weapon
   canvas.addEventListener('click', (e) => {
-    if (lockClick) { lockClick = false; return } // only took the lock
     if (leftDragDist > 5 && !isPointerLocked()) return // was a drag-to-orbit, not a click (captured: no orbit drag)
     // FPS with the mouse released (Esc): this click only captures it again
     if (fpsMode && document.pointerLockElement !== canvas) {
@@ -530,7 +525,7 @@ export function initKeyboard(deps: KeyboardDeps) {
   // person or at shoulder range, it is the same zoom for the camera: the view stays where it
   // looks and he turns to it, rather than the camera orbiting round him (far orbit: as before)
   canvas.addEventListener('mousedown', (e) => {
-    if (e.button !== 2 || lockClick) return
+    if (e.button !== 2) return
     if (holdingWeapon()) void setAim(true)
     else if (!classicMode && actionHooks.canAim() && (firstPerson() || cam.distance <= LOOK_AIM_RANGE)) lookAim = true
   })

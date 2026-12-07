@@ -122,7 +122,7 @@ function update(delta: number) {
   // World boundary (keep on ground plane)
   const worldRadius = WORLD_RADIUS
   const distFromCenter = Math.sqrt(player.position.x ** 2 + player.position.z ** 2)
-  if (distFromCenter > worldRadius) {
+  if (distFromCenter > worldRadius && !mapHooks.unbounded) {
     const angle = Math.atan2(player.position.x, player.position.z)
     player.position.x = Math.sin(angle) * worldRadius
     player.position.z = Math.cos(angle) * worldRadius

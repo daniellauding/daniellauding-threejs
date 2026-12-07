@@ -14,8 +14,9 @@ import { mapHooks } from './hooks'
 import type { MapDef } from './format'
 import { buildMap, type BuiltMap } from './build'
 import { SKIES, materials } from './palette'
-import { MAP_ANCHOR_XYZ } from './shared.ts'
+import { MAP_ANCHOR_XYZ, mapAnchor } from './shared.ts'
 import { preloadModels } from './assets/models'
+import { rayGround } from './terrain'
 
 /**
  * A loaded map: puts it in the world, parks the playground (hidden, its pickups
@@ -44,9 +45,16 @@ export interface MapDeps {
  * server's bound) for a map within MAP_MAX_SIZE / mapMaxWidth (format.ts).
  */
 export const MAP_ANCHOR = new THREE.Vector3(...MAP_ANCHOR_XYZ)
+// (a large map, `extent: 'large'`, moves it to its own spot while it is loaded: shared.ts, mapAnchor)
+
+/** Large maps: the sun's shadow covers this much round the player (m) and follows him */
+const SHADOW_HALF = 60
+/** Driving: the body is about this wide against map boxes (m) */
+const VEHICLE_R = 1.0
 
 /** Player radius against map boxes, what he steps up without jumping, how far he sticks going down */
 const R = 0.4
+const R_MAN = R
 const STEP = 0.4
 const SNAP = 0.32
 const CLIMB = 3.2
@@ -58,7 +66,9 @@ interface Active {
   map: BuiltMap
   pickups: Pickup[]
   horses: Placed[]
+  vehicles: Placed[]
   hidden: THREE.Object3D[]
+  skyAt: THREE.Vector3
   parkedPickups: Pickup[]
   atmosphere: AtmosphereSnapshot
 }
@@ -131,6 +141,7 @@ export async function load(def: MapDef) {
   const parkedPickups = deps.arsenal.pickups.list.filter((p) => !p.off)
   for (const p of parkedPickups) p.off = true
 
+  MAP_ANCHOR.set(...mapAnchor(def))
   const map = buildMap(def, MAP_ANCHOR)
   scene.add(map.group)
   for (const b of map.colliders) registerBox(b, map.group)
@@ -142,6 +153,10 @@ export async function load(def: MapDef) {
     amount: p.amount ?? (p.kind === 'health' ? 25 : amount[p.kind][p.weapon ?? 'mg']),
   })))
   const horses = map.horses.map((h) => deps.stable().place(h.p.x, h.p.y, h.p.z, h.yaw))
+  const vehicles = map.vehicles.map((v) => deps.stable().place(v.p.x, v.p.y, v.p.z, v.yaw, v.kind))
+  // a large map is far from the world's middle: the sky dome goes with it
+  const skyAt = sky.position.clone()
+  if (map.large) sky.position.copy(MAP_ANCHOR)
 
   // sky, sun over the map (its shadows cover the map), ambient
   const sk = def.atmosphere.sky === 'playground' ? null : SKIES[def.atmosphere.sky]
@@ -157,18 +172,27 @@ export async function load(def: MapDef) {
   } else dirLight.position.add(MAP_ANCHOR)
   dirLight.target.position.copy(MAP_ANCHOR)
   dirLight.target.updateMatrixWorld()
-  const half = Math.max(def.size[0], def.size[1]) / 2 + 6
+  const half = map.large ? SHADOW_HALF : Math.max(def.size[0], def.size[1]) / 2 + 6
   const sc = dirLight.shadow.camera
   sc.left = -half; sc.right = half; sc.top = half; sc.bottom = -half
   sc.updateProjectionMatrix()
   dirLight.shadow.normalBias = 0.03
+  if (map.large) {
+    // the sun's offset from what it lights; the shadow box follows the player (step)
+    sunOffset.subVectors(dirLight.position, dirLight.target.position).setLength(90)
+    shadowFar = sc.far
+    sc.far = 220
+    sc.updateProjectionMatrix()
+  }
 
-  active = { map, pickups, horses, hidden, parkedPickups, atmosphere }
+  active = { map, pickups, horses, vehicles, hidden, parkedPickups, atmosphere, skyAt }
   envState.currentMap = def.id
   mapHooks.step = step
   mapHooks.active = map
-  const under = map.below
-  mapHooks.floorAt = under ? (x, y, z) => under.floorAt(x - MAP_ANCHOR.x, y - MAP_ANCHOR.y, z - MAP_ANCHOR.z) + MAP_ANCHOR.y : null
+  mapHooks.floorAt = map.floorAt
+  mapHooks.unbounded = map.large
+  const grid = map.terrain
+  mapHooks.groundHit = grid ? (o, d, far) => rayGround(grid, MAP_ANCHOR, o, d, far) : null
   // offline respawns: anywhere on the map (your team's side on a team map with bots)
   deps.arsenal.spawnHook = () => pickSpawn(mapHooks.localTeam ?? undefined, true)
   respawnAt(pickSpawn('a') ?? pickSpawn()!)
@@ -196,10 +220,18 @@ export function unload() {
   mapHooks.hitMeshes = []
   mapHooks.active = null
   mapHooks.floorAt = null
+  mapHooks.unbounded = false
+  mapHooks.groundHit = null
   deps.arsenal.spawnHook = null
   const mount = deps.mount()
   if (mount.mounted) mount.dismount('')
   deps.stable().unplace(a.horses)
+  deps.stable().unplace(a.vehicles)
+  sky.position.copy(a.skyAt)
+  if (a.map.large) {
+    dirLight.shadow.camera.far = shadowFar
+    dirLight.shadow.camera.updateProjectionMatrix()
+  }
   deps.arsenal.pickups.remove(a.pickups)
   for (const p of a.parkedPickups) p.off = false
   unregisterCollidables(new Set([a.map.group]))
@@ -207,6 +239,7 @@ export function unload() {
   a.map.dispose()
   for (const o of a.hidden) o.visible = true
   restoreAtmosphere(a.atmosphere)
+  MAP_ANCHOR.set(...MAP_ANCHOR_XYZ)
   envState.currentMap = 'playground'
   // back where the playground starts
   const { player } = deps
@@ -215,6 +248,19 @@ export function unload() {
 }
 
 // ---- per frame ----
+
+const sunOffset = new THREE.Vector3()
+let shadowFar = 100
+
+/** Large maps: the shadow box over the player, moved in whole shadow-map texels (no shimmer) */
+function followShadow(p: THREE.Vector3) {
+  const sc = dirLight.shadow.camera
+  const texel = (sc.right - sc.left) / dirLight.shadow.mapSize.x
+  const x = Math.round(p.x / texel) * texel, z = Math.round(p.z / texel) * texel
+  dirLight.target.position.set(x, p.y, z)
+  dirLight.target.updateMatrixWorld()
+  dirLight.position.copy(dirLight.target.position).add(sunOffset)
+}
 
 const inXZ = (b: THREE.Box3, p: THREE.Vector3, m = 0) => p.x >= b.min.x - m && p.x <= b.max.x + m && p.z >= b.min.z - m && p.z <= b.max.z + m
 
@@ -256,19 +302,26 @@ function step(player: PlayerState, dt: number, ownsPosition: boolean) {
 
   const p = player.position
   const v = player.velocity
+  if (m.large) followShadow(p)
   if (mapHooks.paused) { mapState.lastX = p.x; mapState.lastY = p.y; mapState.lastZ = p.z; return }
   if (ownsPosition) { mapState.lastX = p.x; mapState.lastY = p.y; mapState.lastZ = p.z; return } // mantling: it moves him itself
 
   const prevY = mapState.lastY
   const wasGrounded = mapState.lastGrounded
   const H = player.height
+  // driving: the body is wider than a man against walls, trees and rocks
+  const mount = deps.mount()
+  const R = mount.mounted && mount.horse?.ride ? VEHICLE_R : R_MAN
 
   // --- ladders: pushing toward one climbs it, pulling back climbs down, no input: hang on.
   // Moved here at a fixed speed (the loop's gravity does not apply on a ladder)
   mapState.onLadder = false
   let grounded = player.isGrounded
   for (const L of m.ladders) {
-    if (!L.box.containsPoint(p)) continue
+    // at a low frame rate one frame's step can carry him through the volume into what the
+    // ladder leans on (the walls push him back after this): pushing into it from where he
+    // stood last frame, on the ladder, counts too
+    if (!L.box.containsPoint(p) && !(moveDir.x * L.out.x + moveDir.z * L.out.z > 0.3 && L.box.containsPoint(_last.set(mapState.lastX, prevY, mapState.lastZ)))) continue
     mapState.onLadder = true
     mapState.padFlight = null
     const into = moveDir.x * L.out.x + moveDir.z * L.out.z
@@ -325,14 +378,16 @@ function step(player: PlayerState, dt: number, ownsPosition: boolean) {
   const n = teleported ? 1 : Math.max(1, Math.ceil(dist / 0.12))
   if (!teleported) { p.x = fx; p.z = fz; p.y = prevY }
   let dy = teleported ? 0 : (ty - prevY) / n
+  let fl = -Infinity
   for (let i = 0; i < n; i++) {
     if (!teleported) {
       p.x += (tx - fx) / n
       p.z += (tz - fz) / n
       p.y += dy
-      const fl = m.below ? m.below.floorAt(p.x - MAP_ANCHOR.x, p.y - MAP_ANCHOR.y, p.z - MAP_ANCHOR.z) + MAP_ANCHOR.y : 0
+      fl = m.floorAt ? m.floorAt(p.x, p.y, p.z) : 0
       if (p.y < fl) p.y = fl
     }
+    let onBox = false
     if (v.y <= 0 && !mapState.onLadder) {
       const reach = p.y - dy + STEP
       const low = p.y - (wasGrounded || grounded ? SNAP : 0) - 1e-4
@@ -348,10 +403,19 @@ function step(player: PlayerState, dt: number, ownsPosition: boolean) {
         v.y = 0
         dy = 0
         grounded = true
+        onBox = true
         if (mapState.padFlight) mapState.padFlight = null
       }
     }
-    resolveWalls(m.colliders, p, v, H, prevY)
+    // terrain: down a slope he stays on the ground (as on stairs) instead of hopping off it,
+    // unless something he can stand on (a bridge's deck) holds him
+    if (m.terrain && !teleported && !onBox && v.y <= 0 && (wasGrounded || grounded) && !mapState.onLadder && !mapState.padFlight && p.y > fl && p.y - fl < SNAP + 0.25) {
+      p.y = fl
+      v.y = 0
+      dy = 0
+      grounded = true
+    }
+    resolveWalls(m.colliders, p, v, H, prevY, R)
   }
   player.isGrounded = grounded
   // blocked on the way (a wall, a ceiling): the arc is over, ordinary falling from here
@@ -399,7 +463,7 @@ function step(player: PlayerState, dt: number, ownsPosition: boolean) {
 }
 
 /** Out of every box too tall to step onto; head stops under an underside while rising */
-function resolveWalls(boxes: THREE.Box3[], p: THREE.Vector3, v: THREE.Vector3, H: number, prevY: number) {
+function resolveWalls(boxes: THREE.Box3[], p: THREE.Vector3, v: THREE.Vector3, H: number, prevY: number, R = R_MAN) {
   for (const b of boxes) {
     if (b.max.y <= p.y + STEP || b.min.y >= p.y + H) continue
     if (v.y > 0 && prevY + H <= b.min.y + 0.06 && inXZ(b, p, -0.05)) {
@@ -434,3 +498,4 @@ function resolveWalls(boxes: THREE.Box3[], p: THREE.Vector3, v: THREE.Vector3, H
 }
 
 const _probe = new THREE.Vector3()
+const _last = new THREE.Vector3()

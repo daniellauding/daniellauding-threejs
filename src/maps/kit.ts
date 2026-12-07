@@ -487,6 +487,26 @@ export function buildPiece(k: Kit, p: Piece, toMapWorld: (x: number, y: number, 
           const r = h * (0.24 - i * 0.03)
           k.add('leaf', new THREE.IcosahedronGeometry(r, 0), i % 2 ? leaf : leafDark, T((rnd() - 0.5) * h * 0.2, h * (0.62 + i * 0.12), (rnd() - 0.5) * h * 0.2), { jitter: 0.08 })
         }
+      } else if (kind === 'palm') {
+        // a leaning trunk in four segments, a crown of drooping fronds
+        const lean = (rnd() - 0.5) * 0.5
+        const seg = 4
+        let px = 0, py = 0
+        for (let i = 0; i < seg; i++) {
+          const a = lean * (i + 1) / seg
+          const l = (h * 0.9) / seg
+          const r0 = 0.2 - i * 0.03
+          k.add('solid', new THREE.CylinderGeometry(r0 - 0.03, r0, l, 6), trunk.clone().multiplyScalar(1.08 - i * 0.04), new THREE.Matrix4().compose(_v.set(px + Math.sin(a) * l / 2, py + Math.cos(a) * l / 2, 0), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, -a)), new THREE.Vector3(1, 1, 1)))
+          px += Math.sin(a) * l
+          py += Math.cos(a) * l
+        }
+        const fronds = 7
+        for (let i = 0; i < fronds; i++) {
+          const yaw = (i / fronds) * Math.PI * 2 + rnd() * 0.4
+          const len = h * (0.36 + rnd() * 0.08)
+          const frond = new THREE.ConeGeometry(0.42, len, 3, 1).rotateX(Math.PI / 2).scale(1, 0.25, 1).translate(0, 0, len / 2)
+          k.add('leaf', frond, i % 2 ? leaf : leafDark, new THREE.Matrix4().compose(_v.set(px, py, 0), new THREE.Quaternion().setFromEuler(new THREE.Euler(0.45 + rnd() * 0.25, yaw, 0, 'YXZ')), new THREE.Vector3(1, 1, 1)), { jitter: 0.08 })
+        }
       } else {
         k.add('solid', new THREE.CylinderGeometry(0.1, 0.22, h, 5), trunk, T(0, h / 2, 0))
         for (let i = 0; i < 3; i++) {

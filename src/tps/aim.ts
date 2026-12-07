@@ -47,8 +47,12 @@ export function updateAimPoint(skipNear: number) {
     const d = _hit.distanceTo(_ray.origin)
     if (d > skipNear && d < best) best = d
   }
-  // floor (y = 0; not over a hole in a map's ground, nor seen from below it)
-  if (_ray.direction.y < -1e-4) {
+  // a map's terrain: the ray against the hills
+  if (mapHooks.groundHit) {
+    const d = mapHooks.groundHit(_ray.origin, _ray.direction, best)
+    if (d > skipNear && d < best) best = d
+  } else if (_ray.direction.y < -1e-4) {
+    // floor (y = 0; not over a hole in a map's ground, nor seen from below it)
     const d = -_ray.origin.y / _ray.direction.y
     const hole = mapHooks.floorAt && d > 0 && mapHooks.floorAt(_ray.origin.x + _ray.direction.x * d, 0, _ray.origin.z + _ray.direction.z * d) < -0.01
     if (d > skipNear && d < best && !hole) best = d

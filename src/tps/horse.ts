@@ -17,6 +17,27 @@ export interface Horse {
   tail: THREE.Group
   /** Where the reins meet the neck, in horse space (the rider's hands go there) */
   reins: THREE.Vector3
+  /** Not a horse: a vehicle (src/tps/vehicle.ts) with its own handling and look */
+  ride?: RideProfile
+}
+
+/** How a vehicle drives (instead of the horse's MOUNT_* tuning) and how it animates */
+export interface RideProfile {
+  kind: string
+  /** "Jeep": the prompt and the chat say it */
+  label: string
+  /** top speed (m/s), accelerations (m/s²), turn rates (rad/s) slow and at top speed */
+  speed: number
+  accel: number
+  brake: number
+  turnSlow: number
+  turnFast: number
+  /** rider's root above the ground */
+  seatY: number
+  /** legs apart round the body (a quad), or straight forward (a seat) */
+  straddle: boolean
+  /** every frame it is drawn: wheels, tilt (speed in m/s) */
+  animate(h: Horse, speed: number, dt: number): void
 }
 
 export function buildHorse(): Horse {

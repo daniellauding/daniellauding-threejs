@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 import type { BuiltMap } from '../maps/build'
+import { clearOverGround } from '../maps/terrain'
 
 /**
  * Navigation for bots on a map (navmesh-lite): a 1 m grid of standing spots
@@ -80,9 +81,9 @@ export class MapNav {
   // ---------- physics queries (same rules as src/maps/runtime.ts) ----------
 
   floor(x: number, y: number, z: number) {
-    const b = this.map.below
-    const c = this.map.centre
-    return b ? b.floorAt(x - c.x, y - c.y, z - c.z) + c.y : c.y
+    // the underground's floor, the terrain's ground, or flat (the map's own floorAt)
+    const f = this.map.floorAt
+    return f ? f(x, y, z) : this.map.centre.y
   }
 
   /** The highest thing he stands on at (x, z) coming from height y: a box top within a step up, or the floor */
@@ -120,6 +121,8 @@ export class MapNav {
       if (!_r.intersectBox(box, _hit)) continue
       if (_hit.distanceTo(a) < len - 0.3) return false
     }
+    // hills hide you too
+    if (this.map.terrain && !clearOverGround(this.map.terrain, this.map.centre, a, b)) return false
     return true
   }
 
@@ -356,7 +359,7 @@ export class MapNav {
       if (closed[i]) continue
       if (i === b) break
       closed[i] = 1
-      if (++expanded > 20000) return null
+      if (++expanded > Math.max(20000, N >> 1)) return null
       for (const e of this.nodes[i].edges) {
         const ng = g[i] + e.cost
         if (ng < g[e.to]) { g[e.to] = ng; came[e.to] = i; push(ng + h(e.to), e.to) }

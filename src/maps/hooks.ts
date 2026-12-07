@@ -33,4 +33,14 @@ export const mapHooks = {
   requestMap: null as null | ((id: string) => boolean),
   /** Multiplayer on a team map: the local player's team (trap respawns use its spawns) */
   localTeam: null as null | 'a' | 'b',
+  /**
+   * A large map (extent: 'large') is loaded: it sits outside the playground's circle, so
+   * the loop does not pull him back into WORLD_RADIUS (the map keeps him in its own box)
+   */
+  unbounded: false,
+  /**
+   * v2 terrain: the crosshair ray against the ground (world origin and unit direction):
+   * distance to where it meets it, or Infinity. Null on flat maps (the aim uses y = 0)
+   */
+  groundHit: null as null | ((o: THREE.Vector3, d: THREE.Vector3, far: number) => number),
 }

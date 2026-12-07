@@ -120,7 +120,7 @@ export class MountSystem {
       character.playEmote(SIT)
       character.lockedEmote = true
     })
-    this.deps.say('* Mounted (X, fire or crouch to get off)')
+    this.deps.say(this.horse.ride ? `* Driving the ${this.horse.ride.label.toLowerCase()} (G, X, fire or crouch to get out)` : '* Mounted (X, fire or crouch to get off)')
   }
 
   /**
@@ -135,7 +135,7 @@ export class MountSystem {
     this.placed = { onLeave, summoned: this.horse }
     if (!Object.keys(this.bones).length) character.model?.traverse((o) => { if ((o as THREE.Bone).isBone) this.bones[o.name] = o })
     this.horse = h
-    player.position.set(h.root.position.x, 0, h.root.position.z)
+    player.position.set(h.root.position.x, h.root.position.y, h.root.position.z)
     player.velocity.set(0, 0, 0)
     player.facingYaw = h.root.rotation.y
     this.mount()
@@ -147,6 +147,16 @@ export class MountSystem {
   dismount(msg = '* Dismounted') {
     if (!this.mounted) return
     const { character } = this.deps
+    const ride = this.horse?.ride
+    if (ride && this.placed) {
+      // out of a vehicle: beside the driver's door, with a little of its speed
+      const { player } = this.deps
+      const yaw = mountState.heading
+      player.position.x += Math.cos(yaw) * 1.5
+      player.position.z -= Math.sin(yaw) * 1.5
+      player.velocity.multiplyScalar(0.25)
+      mountState.speed = 0
+    }
     mountState.phase = 'none'
     motion.phase = this.deps.player.isGrounded ? 'ground' : 'air'
     motion.carryT = CARRY_TIME
@@ -171,18 +181,21 @@ export class MountSystem {
   stepRide(dt: number, input: THREE.Vector3, amount: number) {
     const { player } = this.deps
     const ms = mountState
+    // a vehicle has its own handling; the horse the MOUNT_* tuning
+    const r = this.horse?.ride
+    const top = r?.speed ?? MOUNT_SPEED, accel = r?.accel ?? MOUNT_ACCEL, brake = r?.brake ?? MOUNT_BRAKE
     if (amount > 0.05) {
       const want = Math.atan2(input.x, input.z)
       let d = want - ms.heading
       while (d > Math.PI) d -= Math.PI * 2
       while (d < -Math.PI) d += Math.PI * 2
-      const rate = THREE.MathUtils.lerp(MOUNT_TURN_SLOW, MOUNT_TURN_FAST, Math.min(1, ms.speed / MOUNT_SPEED))
+      const rate = THREE.MathUtils.lerp(r?.turnSlow ?? MOUNT_TURN_SLOW, r?.turnFast ?? MOUNT_TURN_FAST, Math.min(1, ms.speed / top))
       ms.heading += THREE.MathUtils.clamp(d, -rate * dt, rate * dt)
       // turning hard (more than ~100°) reins in first
-      const target = MOUNT_SPEED * amount * (Math.abs(d) > 1.8 ? 0.35 : 1)
-      ms.speed += THREE.MathUtils.clamp(target - ms.speed, -MOUNT_BRAKE * dt, MOUNT_ACCEL * dt)
+      const target = top * amount * (Math.abs(d) > 1.8 ? 0.35 : 1)
+      ms.speed += THREE.MathUtils.clamp(target - ms.speed, -brake * dt, accel * dt)
     } else {
-      ms.speed = Math.max(0, ms.speed - MOUNT_BRAKE * dt)
+      ms.speed = Math.max(0, ms.speed - brake * dt)
     }
     if (player.isGrounded) {
       player.velocity.x = Math.sin(ms.heading) * ms.speed
@@ -213,13 +226,14 @@ export class MountSystem {
     h.root.position.copy(player.position)
     h.root.rotation.y = mountState.heading
     const speed = Math.hypot(player.velocity.x, player.velocity.z)
+    if (h.ride) { h.ride.animate(h, speed, dt); return }
     mountState.gallop += dt * (3 + speed * 0.55)
     animateHorse(h, mountState.gallop, player.isGrounded ? speed : 0, this.time)
   }
 
   /** Rider height above the player's feet: on the saddle, moving with the horse's bob */
   riderOffset() {
-    return RIDER_Y + (this.horse ? this.horse.body.position.y : 0)
+    return (this.horse?.ride?.seatY ?? RIDER_Y) + (this.horse ? this.horse.body.position.y : 0)
   }
 
   /**
@@ -232,14 +246,15 @@ export class MountSystem {
     const yaw = mountState.heading
     _fwd.set(Math.sin(yaw), 0, Math.cos(yaw))
     _right.set(-Math.cos(yaw), 0, Math.sin(yaw)) // his right
-    // thighs: down from the chair's horizontal, then apart
-    for (const [name, side] of THIGHS) {
+    // thighs: down from the chair's horizontal, then apart (a vehicle's seat: as on a chair)
+    const seat = this.horse.ride && !this.horse.ride.straddle
+    for (const [name, side] of seat ? [] : THIGHS) {
       const leg = b[name]
       if (!leg) continue
       rotateWorld(leg, _q.setFromAxisAngle(_right, 0.55))
       rotateWorld(leg, _q.setFromAxisAngle(_fwd, -0.42 * side))
     }
-    for (const name of KNEES) {
+    for (const name of seat ? [] : KNEES) {
       const knee = b[name]
       if (knee) rotateWorld(knee, _q.setFromAxisAngle(_right, -0.35))
     }

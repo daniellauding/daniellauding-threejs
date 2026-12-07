@@ -3,6 +3,8 @@ import { Interactable, type InteractionManager } from '../interactable'
 import { registerCollidable, refreshCollidableFor, unregisterCollidables } from '../scene'
 import { buildHorse, animateHorse, type Horse } from './horse'
 import type { MountSystem } from './mount'
+import { buildVehicle, type VehicleKind } from './vehicle'
+import { mapHooks } from '../maps/hooks'
 
 /**
  * Horses standing out in the arena (besides the one X summons). Walk up: the
@@ -13,6 +15,8 @@ import type { MountSystem } from './mount'
  */
 
 const WANDER_BACK = 30
+/** A vehicle left away from its spot goes back there after this long (a respawn, as in BF) */
+const VEHICLE_BACK = 60
 const WALK = 2.2
 const TURN = 2.5
 const FLINCH = 0.55
@@ -54,13 +58,16 @@ export class Stable {
     for (const [x, z, yaw] of SPOTS) this.place(x, 0, z, yaw)
   }
 
-  /** A horse standing at a spot (the playground's two, or a map's); it walks back here */
-  place(x: number, y: number, z: number, yaw: number): Placed {
-    const horse = buildHorse()
-    horse.root.name = 'placed-horse'
+  /**
+   * A horse standing at a spot (the playground's two, or a map's); it walks back here.
+   * `kind` jeep / quad: a vehicle instead (src/tps/vehicle.ts), driven the same way
+   */
+  place(x: number, y: number, z: number, yaw: number, kind: 'horse' | VehicleKind = 'horse'): Placed {
+    const horse = kind === 'horse' ? buildHorse() : buildVehicle(kind)
+    horse.root.name = kind === 'horse' ? 'placed-horse' : `placed-${kind}`
     const item = new Interactable({
-      name: 'Horse', type: 'mount', buildModel: () => horse.root,
-      promptText: 'Press G to ride', radius: 2.7,
+      name: horse.ride?.label ?? 'Horse', type: 'mount', buildModel: () => horse.root,
+      promptText: horse.ride ? 'Press G to drive' : 'Press G to ride', radius: horse.ride ? 3.2 : 2.7,
     })
     void item.load(this.scene, new THREE.Vector3(x, y, z))
     horse.root.rotation.y = yaw
@@ -111,10 +118,30 @@ export class Stable {
     refreshCollidableFor(p.horse.root)
   }
 
+  /** A vehicle nobody drives: on the ground; left away from its spot, back there after a while */
+  private parked(p: Placed, dt: number) {
+    const root = p.horse.root
+    if (root.position.distanceTo(p.home) > 2) {
+      p.idleT += dt
+      if (p.idleT >= VEHICLE_BACK) {
+        root.position.copy(p.home)
+        root.rotation.y = p.homeYaw
+        p.idleT = 0
+        refreshCollidableFor(root)
+      }
+    } else p.idleT = 0
+    const f = mapHooks.floorAt
+    if (f) {
+      const y = f(root.position.x, root.position.y + 1, root.position.z)
+      if (Math.abs(y - root.position.y) > 0.01) { root.position.y = y; refreshCollidableFor(root) }
+    }
+    p.horse.ride!.animate(p.horse, 0, dt)
+  }
+
   /** A riderless horse that was hit flinches (true: it was one of ours) */
   flinch(obj: THREE.Object3D) {
     for (const p of this.horses) {
-      if (p === this.riding) continue
+      if (p === this.riding || p.horse.ride) continue
       for (let o: THREE.Object3D | null = obj; o; o = o.parent) {
         if (o === p.horse.root) { p.flinchT = FLINCH; return true }
       }
@@ -125,7 +152,7 @@ export class Stable {
   /** A blast nearby startles them too */
   startle(at: THREE.Vector3, radius: number) {
     for (const p of this.horses) {
-      if (p === this.riding) continue
+      if (p === this.riding || p.horse.ride) continue
       if (p.horse.root.position.distanceTo(at) < radius + 1.5) p.flinchT = FLINCH
     }
   }
@@ -136,6 +163,7 @@ export class Stable {
     for (const p of this.horses) {
       if (p === this.riding) continue
       const root = p.horse.root
+      if (p.horse.ride) { this.parked(p, dt); continue }
       // left away from home: after a while it walks back
       _d.subVectors(p.home, root.position).setY(0)
       const away = _d.length()

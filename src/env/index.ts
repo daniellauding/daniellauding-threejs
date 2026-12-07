@@ -68,7 +68,7 @@ function label() {
 }
 
 /**
- * Adds the "Time / Weather" buttons to the Esc menu, above the maps. They carry
+ * Adds the "Time / Weather" buttons to the Esc menu, under the environments. They carry
  * no data-action, so the menu's own click handler ignores them; the menu stays
  * open so the change shows behind it. Shift-click steps back.
  */
@@ -83,9 +83,12 @@ function mountMenuRow(menuEl: HTMLElement) {
   rowEl.innerHTML = '<button type="button" class="menu-btn" data-env="time"></button><button type="button" class="menu-btn" data-env="weather"></button>'
   const divider = document.createElement('div')
   divider.className = 'menu-divider'
-  // above the maps (after the environments); at the end if the menu has no maps group
+  // right after the environments (the world's look, together), else above the maps,
+  // else at the end; any other section (the Game buttons) stays below its own divider
+  const envs = panel.querySelectorAll('[data-action^="env-"]')
   const maps = panel.querySelector('.menu-maps')
-  const before = maps?.previousElementSibling?.classList.contains('menu-divider') ? maps.previousElementSibling : maps
+  const before = envs.length ? envs[envs.length - 1].nextElementSibling
+    : maps?.previousElementSibling?.classList.contains('menu-divider') ? maps.previousElementSibling : maps
   if (before) { panel.insertBefore(divider, before); panel.insertBefore(rowEl, before) }
   else { panel.appendChild(divider); panel.appendChild(rowEl) }
   rowEl.addEventListener('click', (e) => {

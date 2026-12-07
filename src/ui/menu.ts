@@ -161,7 +161,7 @@ export function initMenu(deps: MenuDeps) {
       void toggleFullscreen()
       toggleMenu()
     } else if (action === 'help') {
-      addChatMessage('* Controls: WASD move | Click to capture the mouse (Esc frees it) | Right aim | Drag orbit when zoomed out | M camera mode | Tab scoreboard (hold) | E emotes | Enter chat | G interact | Z prone | Space jump | Shift sprint | Esc menu | Shift+Enter fullscreen', 'system-msg')
+      addChatMessage('* Controls: WASD move | Click to capture the mouse (Esc frees it) | Right aim | Drag orbit when zoomed out | M camera mode | F first person | Alt free look (hold) | Tab scoreboard (hold) | 1–7 weapons, Q last, R reload | Shift sprint; in the scope, hold breath | G interact, get in/out of a vehicle | X mount | Z prone | C crouch | Space jump | E emotes | Enter chat | Esc menu | Shift+Enter fullscreen', 'system-msg')
       toggleMenu()
     }
   })

@@ -12,8 +12,21 @@ export interface ScoreOpts {
 
 export const TEAM_NAMES = { a: 'Orange', b: 'Blue' } as const
 
-/** The host's and admins' crown before a name */
-export const crowned = (p: PlayerInfo) => (p.host || p.admin ? `\u265B ${p.name}` : p.name)
+/**
+ * A name with the host's / admins' crown before it. The crown is drawn by CSS (an
+ * aria-labelled span), so the name's text stays exactly the name
+ */
+export function crowned(p: PlayerInfo, prefix = ''): Node {
+  const s = el('span', undefined, prefix)
+  if (p.host || p.admin) {
+    const c = el('span', 'mp-crown')
+    c.setAttribute('role', 'img')
+    c.setAttribute('aria-label', p.host ? 'host' : 'admin')
+    s.append(c)
+  }
+  s.append(p.name)
+  return s
+}
 
 /**
  * Multiplayer HUD: player count + top 3 (corner), kill feed, centre messages,
@@ -114,7 +127,7 @@ export class MpHud {
       const ol = el('ol')
       top.forEach((p, i) => {
         const li = el('li', p.id === selfId ? 'me' : undefined)
-        li.append(el('span', undefined, `${i + 1}. ${crowned(p)}`), el('span', undefined, String(p.frags)))
+        li.append(crowned(p, `${i + 1}. `), el('span', undefined, String(p.frags)))
         ol.append(li)
       })
       this.corner.append(ol)
@@ -195,7 +208,7 @@ function byScore(a: PlayerInfo, b: PlayerInfo) {
   return b.frags - a.frags || a.deaths - b.deaths || a.name.localeCompare(b.name)
 }
 
-function table(head: string[], rows: Array<{ me: boolean; cells: string[] }>) {
+function table(head: string[], rows: Array<{ me: boolean; cells: Array<string | Node> }>) {
   const t = el('table')
   const thead = el('thead')
   const hr = el('tr')
@@ -208,7 +221,11 @@ function table(head: string[], rows: Array<{ me: boolean; cells: string[] }>) {
   const tbody = el('tbody')
   for (const r of rows) {
     const tr = el('tr', r.me ? 'me' : undefined)
-    r.cells.forEach((c, i) => tr.append(el('td', i ? 'num' : undefined, c)))
+    r.cells.forEach((c, i) => {
+      const td = el('td', i ? 'num' : undefined)
+      td.append(c)
+      tr.append(td)
+    })
     tbody.append(tr)
   }
   t.append(thead, tbody)

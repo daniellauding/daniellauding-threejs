@@ -360,6 +360,12 @@
   content: '\265B\00a0';
   color: #ffd25a;
 }
+/* the crown before a host's / admin's name (corner, scoreboard) */
+.mp-crown::before {
+  content: '\265B';
+  margin-right: 4px;
+  color: #ffd25a;
+}
 /* map vote toast */
 #mp-vote {
   position: fixed;

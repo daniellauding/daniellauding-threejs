@@ -1,0 +1,99 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="description" content="Map editor for the gubbe game: view, adjust and create maps from the low-poly kit." />
+    <meta name="robots" content="noindex" />
+    <meta name="theme-color" content="#14141e" />
+    <title>Map editor</title>
+  </head>
+  <body>
+    <h1 class="sr">Map editor</h1>
+    <div id="app">
+      <header class="bar" role="toolbar" aria-label="Editor tools">
+        <a class="brand" href="/" title="Back to the game">← Game</a>
+        <span class="sep"></span>
+        <label class="mapsel">
+          <span class="sr">Map</span>
+          <select id="map-select" aria-label="Load a map"></select>
+        </label>
+        <button class="btn" data-action="new" title="New empty map">New</button>
+        <button class="btn" data-action="open" title="Open a JSON file">Open…</button>
+        <button class="btn" data-action="save" title="Download as JSON (Ctrl+S)">Save JSON</button>
+        <button class="btn" data-action="copy-ts" title="Copy as a src/maps/data/*.ts file">Copy as TS</button>
+        <button class="btn primary" data-action="play" title="Open the game on this map (offline)">▶ Play</button>
+        <span class="sep edit-only"></span>
+        <div class="seg edit-only" role="group" aria-label="Tool">
+          <button class="btn" data-tool="select" title="Select / move (V)">Select <kbd>V</kbd></button>
+          <button class="btn" data-tool="paint" title="Paint floor tiles (B)">Paint <kbd>B</kbd></button>
+        </div>
+        <button class="btn edit-only" data-action="rotate" title="Rotate 90° (R, Shift+R back, [ ] 15°)">Rotate <kbd>R</kbd></button>
+        <button class="btn edit-only" data-action="mirror" title="Mirror / symmetry (M)">Mirror <kbd>M</kbd></button>
+        <button class="btn edit-only" data-action="snap" title="Snap to grid (G); hold Alt for free placement">Snap <kbd>G</kbd></button>
+        <select id="step" class="edit-only" aria-label="Grid step" title="Grid step (m)">
+          <option value="0.25">0.25 m</option>
+          <option value="0.5" selected>0.5 m</option>
+          <option value="1">1 m</option>
+          <option value="2">2 m</option>
+        </select>
+        <span class="sep edit-only"></span>
+        <button class="btn icon edit-only" data-action="undo" title="Undo (Ctrl+Z)" aria-label="Undo">↶</button>
+        <button class="btn icon edit-only" data-action="redo" title="Redo (Ctrl+Y)" aria-label="Redo">↷</button>
+        <span class="grow"></span>
+        <label id="level-wrap" hidden>
+          <span class="sr">Level</span>
+          <select id="level" aria-label="Level"></select>
+        </label>
+        <div class="seg" role="group" aria-label="View">
+          <button class="btn" data-view="2d" title="Top view (1)">2D</button>
+          <button class="btn" data-view="split" title="Split (2)">Split</button>
+          <button class="btn" data-view="3d" title="3D preview (3)">3D</button>
+        </div>
+        <button class="btn icon" data-action="help" title="Shortcuts (?)" aria-label="Shortcuts">?</button>
+      </header>
+
+      <aside class="left edit-only" aria-label="Catalogue">
+        <input id="search" type="search" placeholder="Search pieces…" aria-label="Search the catalogue" />
+        <div id="paint-panel" hidden></div>
+        <div id="catalogue"></div>
+      </aside>
+
+      <main class="views" id="views">
+        <div class="view view-2d">
+          <canvas id="top" aria-label="Map seen from above"></canvas>
+          <div class="layers">
+            <label><input type="checkbox" data-layer="tiles" checked /> tiles</label>
+            <label><input type="checkbox" data-layer="pieces" checked /> pieces</label>
+            <label><input type="checkbox" data-layer="markers" checked /> markers</label>
+            <label><input type="checkbox" data-layer="zones" checked /> zones</label>
+            <button class="btn icon" data-action="fit" title="Fit (F)">⤢</button>
+          </div>
+        </div>
+        <div class="view view-3d">
+          <canvas id="three" aria-label="3D preview of the map"></canvas>
+          <div class="hint3d">Drag orbit · right-drag pan · wheel zoom</div>
+        </div>
+      </main>
+
+      <aside class="right" aria-label="Inspector">
+        <div class="tabs" role="tablist">
+          <button class="tab" role="tab" data-tab="props">Properties</button>
+          <button class="tab" role="tab" data-tab="problems">Problems <span id="problem-count" class="count"></span></button>
+          <button class="tab" role="tab" data-tab="ai">AI</button>
+        </div>
+        <section class="pane" id="pane-props" data-pane="props"></section>
+        <section class="pane" id="pane-problems" data-pane="problems"></section>
+        <section class="pane" id="pane-ai" data-pane="ai"></section>
+      </aside>
+
+      <footer class="status"><span id="status"></span><span id="stats"></span></footer>
+    </div>
+
+    <div id="mobile-note" hidden>Phone: read-only preview. Open the editor on a computer (1280 px or wider) to edit.</div>
+    <div id="toast" role="status" aria-live="polite"></div>
+    <dialog id="dlg"></dialog>
+    <input id="file" type="file" accept="application/json,.json" hidden />
+    <script type="module" src="/src/editor/main.ts"></script>
+  </body>
+</html>

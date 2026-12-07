@@ -447,6 +447,16 @@ body {
   background: rgba(255, 255, 255, 0.2);
 }
 
+/* Map editor link in the Esc menu: an <a> that looks like the other menu buttons */
+a.menu-btn {
+  display: block;
+  text-align: center;
+  text-decoration: none;
+}
+a.menu-btn[hidden] {
+  display: none;
+}
+
 /* --- Interact prompt --- */
 /* --- Weapon crosshair (drawn, so it sits exactly on the screen centre the shot
    is cast from; four ticks round a dot, white X as a hit marker) --- */

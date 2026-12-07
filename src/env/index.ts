@@ -76,6 +76,8 @@ function mountMenuRow(menuEl: HTMLElement) {
   const panel = menuEl.querySelector('.menu-panel') ?? menuEl
   rowEl = document.createElement('div')
   rowEl.className = 'menu-env'
+  // stacked like the maps group (labels such as "Weather: Auto (Snowfall)" need the full width)
+  rowEl.style.cssText = 'display:flex;flex-direction:column;gap:8px'
   rowEl.setAttribute('role', 'group')
   rowEl.setAttribute('aria-label', 'Time of day and weather')
   rowEl.innerHTML = '<button type="button" class="menu-btn" data-env="time"></button><button type="button" class="menu-btn" data-env="weather"></button>'

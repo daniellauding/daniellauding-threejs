@@ -10,6 +10,10 @@ const castLabel = document.createElement('span')
 const castTime = document.createElement('span')
 const castFill = document.createElement('div')
 
+const vehicle = document.createElement('div')
+const vehicleLabel = document.createElement('span')
+const vehicleFill = document.createElement('div')
+
 let staminaShown = false
 let staminaLow = false
 let lastStamina = -1
@@ -48,8 +52,38 @@ export function initHud() {
   row.append(castLabel, castTime)
   cast.append(row, cTrack)
 
+  // the driven vehicle's hit points (src/tps/vehicleSim.ts), in the stamina bar's place
+  vehicle.id = 'tps-vehicle'
+  vehicle.className = 'hidden'
+  vehicle.setAttribute('role', 'meter')
+  vehicle.setAttribute('aria-valuemin', '0')
+  vehicle.setAttribute('aria-valuemax', '100')
+  vehicleLabel.className = 'tps-label'
+  const vTrack = document.createElement('div')
+  vTrack.className = 'tps-track'
+  vehicleFill.className = 'tps-fill'
+  vTrack.append(vehicleFill)
+  vehicle.append(vehicleLabel, vTrack)
+
   // after the ammo panel in the DOM, so CSS can stack the bar above it while it shows
-  document.body.append(stamina, cast)
+  document.body.append(stamina, cast, vehicle)
+}
+
+let vehicleKey = ''
+/** The driven vehicle: label and hit points 0..1 (null hides it); amber when smoking, red when burning */
+export function setVehicleHp(label: string | null, value = 1, state: '' | 'smoke' | 'fire' = '') {
+  const q = Math.round(value * 100)
+  const key = label === null ? '' : `${label}|${q}|${state}`
+  if (key === vehicleKey) return
+  vehicleKey = key
+  vehicle.classList.toggle('hidden', label === null)
+  if (label === null) return
+  vehicleLabel.textContent = label.toUpperCase()
+  vehicle.setAttribute('aria-label', `${label} condition`)
+  vehicle.setAttribute('aria-valuenow', String(q))
+  vehicleFill.style.transform = `scaleX(${q / 100})`
+  vehicle.classList.toggle('smoke', state === 'smoke')
+  vehicle.classList.toggle('fire', state === 'fire')
 }
 
 /** value 0..1; shown while it is not full */

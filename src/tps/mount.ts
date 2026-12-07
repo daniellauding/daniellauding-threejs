@@ -7,6 +7,7 @@ import {
   mountState, motion, CARRY_TIME, MOUNT_CAST, MOUNT_SPEED, MOUNT_ACCEL, MOUNT_BRAKE, MOUNT_TURN_SLOW, MOUNT_TURN_FAST,
 } from './state'
 import { setCast, failCast } from './hud'
+import { driveStep, launchCheck } from './vehicleSim'
 
 /**
  * Mount (Realm Royale / WoW style): X starts a 1.2 s cast; moving, jumping, firing
@@ -149,8 +150,10 @@ export class MountSystem {
     const { character } = this.deps
     const ride = this.horse?.ride
     if (ride && this.placed) {
-      // out of a vehicle: beside the driver's door, with a little of its speed
+      // out of a vehicle: beside the driver's door, with a little of its speed; the vehicle rolls on
       const { player } = this.deps
+      // (rolled over: it tumbles to a stop in a few metres)
+      this.horse?.veh?.vel.copy(player.velocity).multiplyScalar(this.horse.veh.flip ? 0.35 : 1)
       const yaw = mountState.heading
       player.position.x += Math.cos(yaw) * 1.5
       player.position.z -= Math.sin(yaw) * 1.5
@@ -184,6 +187,13 @@ export class MountSystem {
     // a vehicle has its own handling; the horse the MOUNT_* tuning
     const r = this.horse?.ride
     const top = r?.speed ?? MOUNT_SPEED, accel = r?.accel ?? MOUNT_ACCEL, brake = r?.brake ?? MOUNT_BRAKE
+    // a vehicle flies off ramps and crests (src/tps/vehicleSim.ts): in the air the keys tilt it instead
+    const veh = this.horse?.veh ? this.horse : null
+    if (veh) {
+      const mode = driveStep(veh, player, ms, dt, input, amount)
+      if (mode === 'rolled') { this.dismount(`* The ${r!.label.toLowerCase()} rolled over`); return }
+      if (mode === 'air') { player.facingYaw = ms.heading; return }
+    }
     if (amount > 0.05) {
       const want = Math.atan2(input.x, input.z)
       let d = want - ms.heading
@@ -202,6 +212,7 @@ export class MountSystem {
       player.velocity.z = Math.cos(ms.heading) * ms.speed
     }
     player.facingYaw = ms.heading
+    if (veh) launchCheck(veh, player, dt)
   }
 
   /** Horse follows him, gait, pop in/out; then the rider's legs and hands */

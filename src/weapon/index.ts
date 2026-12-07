@@ -3,6 +3,7 @@ import type { Character } from '../character'
 import type { Interactable, InteractionManager } from '../interactable'
 import { scene, camera, ground, sceneObjects } from '../scene'
 import { mapHooks } from '../maps/hooks'
+import { vehicleHits } from '../tps/vehicleSim'
 import { cam, keys, isAiming } from '../input/keyboard'
 import { propFor } from '../props'
 import { twoBoneIK, rotateWorld } from '../me/ik'
@@ -29,6 +30,8 @@ const RELOAD = 1.2
 /** How long the rifle stays shouldered (and he keeps facing the crosshair) after a shot */
 const RAISED_AFTER_SHOT = 1.0
 const RANGE = 120
+/** A rail hit on a vehicle (the rail's damage to a man, WEAPONS.rail in defs.ts) */
+const RAIL_VEHICLE_DAMAGE = 100
 
 // Points on the rifle in metres (rifle 1 m long; X towards the butt, Y up, Z its left side)
 const P_MUZZLE = new THREE.Vector3(-0.5, 0.02, 0)
@@ -290,7 +293,10 @@ export class Weapon {
       if (hit.face) _n.copy(hit.face.normal).transformDirection(hit.object.matrixWorld)
       else _n.copy(this.raycaster.ray.direction).negate()
       const target = this.targets.targetOf(hit.object)
-      if (target) {
+      if (vehicleHits.hit(hit.object, RAIL_VEHICLE_DAMAGE)) {
+        this.effects.impact(hit.point, _n, null)
+        this.hitMarkT = 0.18
+      } else if (target) {
         this.targets.shatter(target, hit.point, this.raycaster.ray.direction)
         this.effects.impact(hit.point, _n, null)
         this.hitMarkT = 0.18
@@ -338,6 +344,7 @@ export class Weapon {
     list.length = 0
     this.targets.collectAlive(list)
     this.shotHook?.collect(list)
+    vehicleHits.collect(list)
     for (const o of sceneObjects) list.push(o)
     for (const it of this.deps.interactions.items) if (!it.isActive && it.model) list.push(it.model)
     if (ground.visible) list.push(ground) // hidden under a loaded map: its own floor counts (and has holes)

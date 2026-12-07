@@ -585,6 +585,35 @@ a.menu-btn[hidden] {
 #tps-cast.hidden {
   opacity: 0;
 }
+/* the driven vehicle's condition: where the stamina bar sits (no sprinting while driving) */
+#tps-vehicle {
+  position: fixed;
+  z-index: 20;
+  right: 20px;
+  bottom: 20px;
+  width: 150px;
+  padding: 6px 12px 8px;
+  color: white;
+  background: rgba(0, 0, 0, 0.7);
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  border-radius: 8px;
+  pointer-events: none;
+}
+#weapon-ammo:not(.hidden) ~ #tps-vehicle {
+  bottom: 74px;
+}
+#tps-vehicle.hidden {
+  display: none;
+}
+#tps-vehicle .tps-fill {
+  background: #8fd46b;
+}
+#tps-vehicle.smoke .tps-fill {
+  background: #ffcc66;
+}
+#tps-vehicle.fire .tps-fill {
+  background: #ff6b6b;
+}
 .tps-label,
 .tps-time {
   font-size: 11px;
@@ -692,6 +721,14 @@ a.menu-btn[hidden] {
     width: 130px;
   }
   #weapon-ammo:not(.hidden) ~ #tps-stamina {
+    bottom: 126px;
+  }
+  #tps-vehicle {
+    right: 12px;
+    bottom: 76px;
+    width: 130px;
+  }
+  #weapon-ammo:not(.hidden) ~ #tps-vehicle {
     bottom: 126px;
   }
   #tps-cast {

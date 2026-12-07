@@ -8,7 +8,8 @@ import { actionHooks, isAiming, isFpsMode, cam } from '../input/keyboard'
 import { MountSystem } from './mount'
 import { Stable } from './stable'
 import { motion, mountState } from './state'
-import { initHud, setStamina } from './hud'
+import { initHud, setStamina, setVehicleHp } from './hud'
+import { initVehicleFx, updateVehicleFx, vehicleHooks, vehicleWorld, vehicleHits, groundAt, vehicleTag } from './vehicleSim'
 import { stepMovement, pressCrouch, lockSprint, moveDir, isTurning } from './locomotion'
 import { updateCamera, rig } from './camera'
 import { updateAimPoint, applyBodyAim } from './aim'
@@ -48,6 +49,9 @@ export function initTps(deps: TpsDeps) {
     busy: () => deps.state.isSitting || deps.state.isRiding,
   })
   stable = new Stable(scene, deps.interactions, mount)
+  initVehicleFx(scene)
+  vehicleHooks.player = deps.player
+  vehicleHooks.say = deps.say
   initSnapshot({ player: deps.player, character: deps.character, weapon: deps.weapon, mount })
 
   actionHooks.crouch = () => pressCrouch()
@@ -135,6 +139,7 @@ export function tpsCamera(dt: number, altYaw: number, speed: number) {
   const { player, weapon } = d
   mount.update(dt)
   stable.update(dt)
+  updateVehicleFx(dt)
   feet.copy(player.position)
   const eye = mount.mounted ? mount.riderOffset() + 1.48 : player.height
   const hide = updateCamera(dt, {
@@ -190,6 +195,9 @@ function poseSlide(yaw: number, k: number) {
 export function tpsHud(dt: number) {
   const { player, weapon } = d
   setStamina(motion.stamina, motion.exhausted)
+  const v = mount.mounted ? vehicleWorld.driven : null
+  const vs = v?.veh
+  setVehicleHp(vs && v.ride ? v.ride.label : null, vs ? vs.hp / vs.max : 1, vs?.burning ? 'fire' : vs && vs.hp < vs.max * 0.5 ? 'smoke' : '')
   weapon.holstered = mount.mounted
   weapon.sprintPose += ((player.isSprinting ? 1 : 0) - weapon.sprintPose) * Math.min(1, dt * 8)
 }
@@ -202,7 +210,7 @@ export function damage() {
 
 /** Small API for QA and a future multiplayer layer (window.__game.tps) */
 export const tpsApi = {
-  motion, mountState, rig,
+  motion, mountState, rig, vehicles: { world: vehicleWorld, hits: vehicleHits, hooks: vehicleHooks, groundAt, tag: vehicleTag },
   get mount() { return mount },
   get stable() { return stable },
   getSnapshot, applySnapshot, damage,

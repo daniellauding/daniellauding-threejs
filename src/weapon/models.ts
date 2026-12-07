@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { WeaponId } from './defs'
 
 /**
@@ -229,4 +230,51 @@ export function buildPickupBase(color: number) {
   m.rotation.x = -Math.PI / 2
   m.position.y = 0.02
   return m
+}
+
+const ONE_MESH = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.55, metalness: 0.3, flatShading: true })
+
+/**
+ * One mesh per material (or one mesh in all, with vertex colours) for a model that only spins (a pickup): the sniper rifle alone is
+ * ~25 boxes and tubes, each a draw call otherwise. Transforms are baked in.
+ */
+export function mergeByMaterial(root: THREE.Object3D, oneMesh = false) {
+  root.updateMatrixWorld(true)
+  const inv = new THREE.Matrix4().copy(root.matrixWorld).invert()
+  const byMat = new Map<THREE.Material, THREE.BufferGeometry[]>()
+  root.traverse((o) => {
+    const m = o as THREE.Mesh
+    if (!m.isMesh || Array.isArray(m.material)) return
+    const g = m.geometry.toNonIndexed()
+    g.applyMatrix4(new THREE.Matrix4().multiplyMatrices(inv, m.matrixWorld))
+    let list = byMat.get(m.material)
+    if (!list) byMat.set(m.material, (list = []))
+    list.push(g)
+  })
+  const out = new THREE.Group()
+  out.name = root.name
+  if (oneMesh) {
+    // a single draw: each part keeps its material's colour as a vertex colour
+    const all: THREE.BufferGeometry[] = []
+    for (const [mat, list] of byMat) {
+      const c = (mat as THREE.MeshStandardMaterial).color ?? new THREE.Color(1, 1, 1)
+      for (const g of list) {
+        const n = g.getAttribute('position').count
+        const col = new Float32Array(n * 3)
+        for (let i = 0; i < n; i++) { col[i * 3] = c.r; col[i * 3 + 1] = c.g; col[i * 3 + 2] = c.b }
+        g.setAttribute('color', new THREE.BufferAttribute(col, 3))
+        all.push(g)
+      }
+    }
+    const g = mergeGeometries(all, false)
+    for (const l of all) l.dispose()
+    if (g) out.add(new THREE.Mesh(g, ONE_MESH))
+    return out
+  }
+  for (const [mat, list] of byMat) {
+    const g = list.length === 1 ? list[0] : mergeGeometries(list, false)
+    if (list.length > 1) for (const l of list) l.dispose()
+    if (g) out.add(new THREE.Mesh(g, mat))
+  }
+  return out
 }

@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { WeaponId } from './defs'
-import { buildWeaponModel, buildHealthPickup, buildAmmoPickup, buildPickupBase } from './models'
+import { buildWeaponModel, buildHealthPickup, buildAmmoPickup, buildPickupBase, mergeByMaterial } from './models'
 
 /**
  * Quake-style pickups: they hover and turn over a glowing ring, you take one by
@@ -65,9 +65,10 @@ export class Pickups {
     root.add(buildPickupBase(COLORS[kind]))
     let model: THREE.Object3D
     if (kind === 'health') model = buildHealthPickup()
-    else if (kind === 'ammo') model = buildAmmoPickup(weapon!)
+    else if (kind === 'ammo') model = weapon === 'sn' ? mergeByMaterial(buildAmmoPickup(weapon), true) : buildAmmoPickup(weapon!)
     else {
-      const m = buildWeaponModel(weapon!)!
+      // the sniper rifle has many small parts: one draw call for it on the maps that place several
+      const m = mergeByMaterial(buildWeaponModel(weapon!)!, weapon === 'sn')
       // centre it over the ring, a little bigger than in the hand
       const box = new THREE.Box3().setFromObject(m)
       const c = box.getCenter(new THREE.Vector3())

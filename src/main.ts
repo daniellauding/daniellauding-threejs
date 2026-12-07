@@ -230,8 +230,8 @@ const arsenal = new Arsenal({
   equip: equipCarrier,
   say: (m) => addChatMessage(m, 'system-msg'),
   onHurt: () => tpsApi.damage(),
-  // fall damage: a horse, a vehicle or a chair takes the landing
-  carried: () => interactionState.isRiding || interactionState.isSitting || tpsApi.mount.mounted,
+  // fall damage: a horse, a vehicle or a chair takes the landing (a vehicle's hard landing hurts the vehicle)
+  carried: () => interactionState.isRiding || interactionState.isSitting || tpsApi.mount.mounted || !!tpsApi.vehicles.world.driven,
 })
 weapon.arsenal = arsenal
 actionHooks.nextWeapon = () => arsenal.cycle(1)

@@ -11,6 +11,8 @@ import { twoBoneIK } from '../me/ik'
 import { buildSkateboard } from '../models/skateboard'
 import { buildHorse, animateHorse, type Horse } from '../tps/horse'
 import { RIDER_Y } from '../tps/mount'
+import { buildVehicle } from '../tps/vehicle'
+import { vehicleWorld, tickVehicle, leaveWreck, groundAt } from '../tps/vehicleSim'
 import type { ShotEffects } from '../weapon/effects'
 import { characterDef, tintedMaterial } from './characters'
 import { INTERP_DELAY_MS, type PlayerInfo, type Snapshot } from './protocol'
@@ -209,6 +211,8 @@ export class RemotePlayer {
   private mountName = ''
   /** on a horse (summoned or placed): the horse under them, gait from their speed */
   private horse: Horse | null = null
+  /** a jeep or quad he drives (src/tps/vehicle.ts), from the snapshot's mount tag */
+  private vehicle: Horse | null = null
   private gait = 0
   private clock = 0
   private raise = 0
@@ -321,12 +325,24 @@ export class RemotePlayer {
       animateHorse(this.horse, this.gait, this.pos.y < 0.05 ? this.speed : 0, this.clock)
       // up on the saddle
       this.root.position.y += RIDER_Y + this.horse.body.position.y
+    } else if (this.vehicle) {
+      const v = this.vehicle
+      const s = v.veh!
+      v.root.position.copy(this.pos)
+      v.root.rotation.y = this.yaw
+      // in the air: the nose follows the climb or the fall
+      const vy = this.buffer.length ? this.buffer[this.buffer.length - 1].s.v[1] : 0
+      s.air = this.pos.y > groundAt(this.pos.x, this.pos.y, this.pos.z) + 0.3
+      if (s.air) s.pitch = -Math.atan2(vy, Math.max(this.speed, 4)) * 0.6
+      v.ride!.animate(v, this.speed, dt)
+      tickVehicle(v, dt)
+      this.root.position.y += v.ride!.seatY + v.body.position.y
     } else if (this.mount) {
       this.mount.position.set(this.pos.x, Math.max(this.pos.y - 0.125, 0), this.pos.z)
       this.mount.rotation.set(0, this.yaw, 0)
     }
     // rifle held under a layered state: legs from the state, upper body from the rifle clip
-    const layered = this.weapon > 0 && LAYERED.has(this.anim) && this.info.alive && !this.horse
+    const layered = this.weapon > 0 && LAYERED.has(this.anim) && this.info.alive && !this.horse && !this.vehicle
     const key = `${this.anim}${layered ? ':lower' : ''}`
     if (key !== this.wantKey) {
       this.wantKey = key
@@ -371,6 +387,27 @@ export class RemotePlayer {
   private setMount(name: string) {
     if (name === this.mountName) return
     this.mountName = name
+    // a vehicle: 'Jeep', 'Jeep smoke', 'Jeep fire'; 'Jeep wreck' when the one he drove blew up
+    const vm = /^(Jeep|Quad)(?: (smoke|fire|wreck))?$/.exec(name)
+    const kind = vm ? (vm[1] === 'Jeep' ? 'jeep' : 'quad') : null
+    if (this.vehicle && (!kind || this.vehicle.veh!.kind !== kind || vm![2] === 'wreck')) {
+      const v = this.vehicle
+      this.vehicle = null
+      vehicleWorld.remote.delete(v)
+      if (vm?.[2] === 'wreck' && v.veh!.kind === kind) leaveWreck(v)
+      else v.root.removeFromParent()
+    }
+    if (kind && vm![2] !== 'wreck') {
+      if (!this.vehicle) {
+        this.vehicle = buildVehicle(kind)
+        this.root.parent?.add(this.vehicle.root)
+        vehicleWorld.remote.add(this.vehicle)
+      }
+      // how it looks is all the tag says: smoking under half, burning under a quarter
+      const s = this.vehicle.veh!
+      s.hp = s.max * (vm![2] === 'fire' ? 0.2 : vm![2] === 'smoke' ? 0.4 : 1)
+      s.burning = vm![2] === 'fire'
+    }
     if (this.mount) { this.mount.removeFromParent(); this.mount = null }
     if (this.horse) { this.horse.root.removeFromParent(); this.horse = null }
     if (name === 'Horse') {
@@ -391,7 +428,7 @@ export class RemotePlayer {
     const r = this.rifle
     if (!r) return
     // on a horse the rifle is holstered
-    const holding = this.weapon > 0 && this.info.alive && this.root.visible && !this.horse
+    const holding = this.weapon > 0 && this.info.alive && this.root.visible && !this.horse && !this.vehicle
     r.visible = holding
     const bb = this.bones
     if (!holding || !bb.RightArm || !bb.RightHand || !bb.LeftArm) return
@@ -463,6 +500,7 @@ export class RemotePlayer {
     this.rifle?.removeFromParent()
     this.mount?.removeFromParent()
     this.horse?.root.removeFromParent()
+    if (this.vehicle) { this.vehicle.root.removeFromParent(); vehicleWorld.remote.delete(this.vehicle) }
     this.hitbox.geometry.dispose()
     ;(this.hitbox.material as THREE.Material).dispose()
     this.tag.remove()

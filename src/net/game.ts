@@ -10,8 +10,9 @@ import { isLocalHost } from './transport'
 import { characterDef, lookFor, tintedMaterial } from './characters'
 import { AvatarFactory, RemotePlayers } from './remote'
 import { getSnapshot, placePlayer, type LocalRefs } from './snapshot'
-import { SNAPSHOT_HZ, FEATURE_VOTES, type MapModeWire, type PlayerInfo, type ServerMsg, type TopEntry } from './protocol'
+import { SNAPSHOT_HZ, FEATURE_VOTES, RAIL_DAMAGE, MG_DAMAGE, type MapModeWire, type PlayerInfo, type ServerMsg, type TopEntry } from './protocol'
 import { WEAPONS } from '../weapon/defs'
+import { vehicleHits } from '../tps/vehicleSim'
 import { MAPS } from '../maps'
 import { TEAM_NAMES } from '../ui/mpHud'
 
@@ -269,12 +270,14 @@ class Session {
         break
       case 'shot':
         this.remotes.shot(m.id, m.o, m.e)
+        vehicleHits.remoteShot(m.e, RAIL_DAMAGE)
         break
       case 'fire': {
         const r = this.remotes.map.get(m.id)
         const o = this._o.fromArray(m.o)
         if (r?.rifle) { const mz = r.muzzle(this._e); if (mz.distanceTo(o) < 2.5) o.copy(mz) }
         this.d.weapon.arsenal?.remoteBullet(o, this._e.fromArray(m.e))
+        vehicleHits.remoteShot(m.e, MG_DAMAGE)
         break
       }
       case 'proj':

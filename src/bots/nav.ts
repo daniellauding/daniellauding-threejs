@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { BuiltMap } from '../maps/build'
-import { clearOverGround } from '../maps/terrain'
+import { clearOverGround } from '../maps/shared.ts'
 
 /**
  * Navigation for bots on a map (navmesh-lite): a 1 m grid of standing spots

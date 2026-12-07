@@ -238,7 +238,7 @@ function renderMap(root: HTMLElement, doc: Doc) {
   form.append(text('name', def.name, (v) => setTop((d) => { d.name = v })))
   form.append(text('description', def.description ?? '', (v) => setTop((d) => { if (v) d.description = v; else delete d.description })))
   const sw = numberInput(def.size[0], 2), sd = numberInput(def.size[1], 2)
-  const setSize = () => setTop((d) => { d.size = clampSize(+sw.value || 40, +sd.value || 40) })
+  const setSize = () => setTop((d) => { d.size = clampSize(+sw.value || 40, +sd.value || 40, 4, d.extent === 'large') })
   sw.onchange = setSize; sd.onchange = setSize
   form.append(labelled('size', sw, sd))
   const sel = (label: string, options: string[], value: string, fn: (v: string) => void) => {

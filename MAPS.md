@@ -9,13 +9,14 @@ Data-driven maps built from a modular low-poly kit, made in code, with a few sma
 | Arena 1 | `arena1` | Compact mirrored 2-team arena, 40 × 40 m, for 1v1 / 2v2: a team map, with an underground passage |
 | Outpost | `outpost` | Outdoor sample, 48 × 48 m: road, compound, lookout tower, vehicles, cistern, trees; free for all |
 | Longshot | `longshot` | Long 2-team sniper map, 120 × 24 m east–west: towers with firing slits, a valley, a mid hut, a high ridge route, a wet ditch with an underpass; a team map (`scripts/longshot-qa.mjs`) |
+| Sommardal | `sommardal` | Large summer valley, 200 × 200 m, on terrain: a river (bridge, ford, railway bridge), a village with a lookout tower, a railway and station, two sniper hills with hunting stands, jeeps and quads; a team map (`scripts/sommardal-qa.mjs`, see "Large maps and terrain") |
 
 Make or change one in the **map editor** (`/editor.html`, see "Editor" below): top-down grid, 3D preview,
 catalogue (kit pieces and CC0 models), levels for maps with an underground, Play, an optional AI panel.
 
 ## Switching
 
-- Chat: `/map` lists the maps, `/map arena1`, `/map outpost`, `/map longshot`, `/map playground`.
+- Chat: `/map` lists the maps, `/map arena1`, `/map outpost`, `/map longshot`, `/map sommardal`, `/map playground`.
 - Esc menu: the Maps group (the current one is marked).
 - URL: `?map=arena1` starts there (offline).
 - Picking an environment (Beach, Forest…) in the menu goes back to the playground first: environments are the playground's skins.
@@ -29,7 +30,7 @@ The arena server reads the same map files (`party/maps.ts` imports `src/maps/dat
 
 - **The room's map.** `welcome.map` says which map the room is on; clients load it before they spawn
   (the server holds their position at the spawn until they arrive). Default: the playground, as before.
-- **The server's maps** are listed in `SERVER_MAPS` (`party/maps.ts`): playground, arena1, outpost, longshot.
+- **The server's maps** are listed in `SERVER_MAPS` (`party/maps.ts`): playground, arena1, outpost, longshot, sommardal.
   A new map file needs a line there too (one import, one `fromDef`), or the server does not know it.
 - **Rotation** (opt-in, Worker vars; NET.md): `MAP_ROTATION=arena1,outpost,longshot` runs the maps in turn. A round
   lasts `MAP_ROUND_S` (600) or until `MAP_ROUND_FRAGS` (off); then the scoreboard stays up `MAP_END_S` (10 s,
@@ -107,6 +108,77 @@ underground: {
   roofed passage under the east ramp between them, two lamps and a health pack halfway.
 - Multiplayer: the server lets players down to the map's lowest floor (`yMin` in `party/maps.ts`).
 
+## Large maps and terrain (format v2, opt-in)
+
+Sommardal is the first map that uses these; every other map is unchanged (none of the fields
+are set, so nothing about them is built or checked).
+
+- **`extent: 'large'`**: the map sits at its own spot, `MAP_ANCHOR_LARGE_XYZ` (240 m south of the
+  world's middle, `shared.ts`, `mapAnchor(def)`), clear of the playground's circle, so the circle
+  does not limit it: up to 240 × 240 m (`MAP_LARGE_MAX_SIZE`). While it is loaded the loop does
+  not pull the player back into `WORLD_RADIUS` (`mapHooks.unbounded`; the map keeps him in its
+  box, the server in `worldBounds`), the sky dome moves with it, and the sun's shadow covers
+  60 m round the player and follows him (a 200 m shadow box would be blurry and clipped).
+- **`terrain`**: the ground is a height field instead of the flat y = 0 square. Plain data
+  (`format.ts`, `Terrain`): `base`, `noise` (rolling ground), `hills` (round, with a flat `top`),
+  `flats` (level pads: a village, bases, bridge ends), `rivers` (a channel along a path, `depth`
+  or per-point `depths` for a ford, water at `water`, banks over `bank` m), `roads` (gravel or
+  `kind: 'rail'`, draped on the ground, they stop at the water), `rim` (the ground rises outside
+  the box; a river leaves through a gap), `rings` (painted control-point rings), `margin`.
+  - Heights come from `terrainHeight()` and are sampled on the mesh's grid (`terrainGrid()`,
+    `cell` 2 m); `at(x, z)` follows the mesh's own triangles, so the feet, the bots, the camera,
+    the crosshair (`mapHooks.groundHit`) and what you see agree. The server gets the same
+    heights for spawns and its lowest floor.
+  - **Pieces, spawns, pickups, horses and vehicles without `y` stand on the ground** at their
+    `at`. With `y` it is the height in map metres as everywhere else; a map file can ask
+    `terrainGrid({ terrain, size }).at(x, z)` for things that stand on something on the ground
+    (Sommardal's railings on the tower deck).
+  - Walking: down a slope he stays on the ground (snapped like stairs) unless a box top holds
+    him (a bridge deck). Water works as before (the river's own volumes); shots stop on hills.
+  - Not together with `underground` yet (`validateMap` says so).
+- **`vehicles`**: `[{ at, yaw, kind: 'jeep' | 'quad' }]`, like `horses`: walk up, G to drive
+  (G, X, fire or crouch to get out, beside the driver's door). They use the mount
+  (`src/tps/mount.ts`) with their own `RideProfile` (`src/tps/vehicle.ts`: speed 26 / 22 m/s,
+  grip, turning, seat height); the body tilts with the ground and the wheels turn. Against map
+  boxes the driver is 1 m wide. Left on their own away from their spot they go back there after
+  60 s (a respawn).
+- **`border`**: a red line on the ground round the playable box. **`backdrop`**: mountains far
+  outside (one merged mesh, no collision, not in the fog: tinted toward the haze instead).
+- **`tree` kind `palm`**: a leaning trunk and a crown of fronds.
+- Performance: the ground is 9 chunks (one mesh each), and on a large map every material is
+  split into 100 m tiles, so the camera and the shadow pass skip what is out of view and a shot
+  only tests the tiles it passes. Woods are the kit's own trees (≈ 60 triangles, merged per
+  material and tile): the CC0 model trees are 10–25 times that, so they are kept for a few trees
+  by the village. Rocks, bushes, logs and sandbags are CC0 models (one InstancedMesh each).
+  No point lights. Sommardal: ≈ 125k triangles, 121–144 draw calls in play, ≈ 50 meshes of map;
+  in the QA's swiftshader browser it draws as fast as Longshot (see `scripts/sommardal-qa.mjs`).
+- Editor: Sommardal is in the built-in list, builds in the 3D preview (terrain, roads, water,
+  mountains) and keeps its new fields through edits, Save and Copy as TS; a large map's size may
+  go up to 240 × 240 in Properties. Not yet: the top-down grid does not draw the heights, and
+  `terrain`, `vehicles`, `border` and `backdrop` are edited in the map file (or the saved JSON).
+
+### Sommardal
+
+`src/maps/data/sommardal.ts`, 200 × 200 m, team A south, team B north.
+
+| Place | What |
+|---|---|
+| Bas A / Bas B | tents, sandbags, a flag, two jeeps and a quad each; six spawns |
+| Ån, Bron, Vadet, Järnvägsbron | the river west → east north of the village; the road bridge at mid, a knee-deep ford in the west, the railway bridge in the east |
+| Byn, Tornet | red wooden houses round a green with a ring (the middle point), a barn, a 7 m lookout tower with a ladder |
+| Stationen | the railway south of the village: station, platform, freight wagons (cover), a level crossing |
+| Ängen / Bruket | A's and B's near points: a meadow with hay and stone walls, a sawmill with log piles; rings, a horse each |
+| Kullen / Utsikten | A's and B's sniper hills (15 m): rocks along the brow, a hunting stand 4 m up with a ladder; the village, the tower and the bridge are 70–100 m away, within the railgun's 120 m; the other team's spawn is not |
+| Klippan / Stenhällen | rocky knolls on either side of the river |
+
+QA: `node scripts/sommardal-qa.mjs` (env `SCENE_URL`, `OUT`, `FPS_SECONDS`): loads it, spawns on
+the ground, walks the terrain, the crosshair on a hillside, up Kullen and its stand, the stand's
+sightlines, the tower's ladder, the bridge, the ford, swimming, a jeep and a quad driven along the
+roads, four bots for 40 s (graph, a path over the river, never stuck), draw calls, fps against
+Longshot in the same browser, the editor, and back to the playground. Screenshots in
+`qa/sommardal/` (overview from the air, plan, the village at eye level, the view from the stand,
+the jeep).
+
 ## How it fits in
 
 ```
@@ -120,7 +192,8 @@ src/maps/
   index.ts      registry, /map, menu, ?map= (the kit loads on first use)
   shared.ts     no three.js: anchor, mode, world spawns/bounds, the underground's floorAt (server too)
   underground.ts  v2: rooms below ground → floor, walls, ceilings, lamps; holes; darker below
-  data/         arena1.ts, outpost.ts, longshot.ts, mirror.ts (north ↔ south mirroring for 2-team maps)
+  terrain.ts    v2: the terrain's ground chunks, roads, rails, river water, rings, edge line, mountains
+  data/         arena1.ts, outpost.ts, longshot.ts, sommardal.ts, mirror.ts (north ↔ south mirroring for 2-team maps)
 party/maps.ts   the server's view of the maps (spawns, bounds, mode, lowest floor)
 src/bots/nav.ts the bots' navigation graph on a map
 ```
@@ -426,6 +499,12 @@ that limit; ask for smaller changes or a map in steps. Local: `ai=<url>` in the 
 - The underground has one depth per map; no rooms under rooms.
 - Ladders are a simple volume (no climbing animation: he walks in place).
 - Explosive barrels are only a look.
+- Vehicles: other players see a horse under someone driving (the snapshot only says "mounted");
+  vehicles are per client like the horses (not synced); the driver collides as a 1 m round body,
+  not the jeep's box; no damage, no passenger seat, bots do not drive. Rings are painted only
+  (no capture rules yet). The railgun's 120 m (`RAIL_RANGE`) is the longest shot.
+- A turned piece collides as its axis-aligned bounds, so long turned decks (bridges) would be
+  much wider than they look: keep them on the axes, or build them from short pieces (the wagons).
 
 ## CC0 kits and generated models
 

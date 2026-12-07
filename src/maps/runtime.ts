@@ -320,8 +320,8 @@ function step(player: PlayerState, dt: number, ownsPosition: boolean) {
   for (const L of m.ladders) {
     // at a low frame rate one frame's step can carry him through the volume into what the
     // ladder leans on (the walls push him back after this): pushing into it from where he
-    // stood last frame, on the ladder, counts too
-    if (!L.box.containsPoint(p) && !(moveDir.x * L.out.x + moveDir.z * L.out.z > 0.3 && L.box.containsPoint(_last.set(mapState.lastX, prevY, mapState.lastZ)))) continue
+    // stood last frame, on the ladder and below its top (not the hop over it), counts too
+    if (!L.box.containsPoint(p) && !(prevY < L.top - 0.2 && moveDir.x * L.out.x + moveDir.z * L.out.z > 0.3 && L.box.containsPoint(_last.set(mapState.lastX, prevY, mapState.lastZ)))) continue
     mapState.onLadder = true
     mapState.padFlight = null
     const into = moveDir.x * L.out.x + moveDir.z * L.out.z

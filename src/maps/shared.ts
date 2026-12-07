@@ -251,3 +251,16 @@ export function terrainGrid(def: Pick<MapDef, 'terrain' | 'size'>): TerrainGrid 
 export function groundY(def: Pick<MapDef, 'terrain' | 'size'>, x: number, z: number) {
   return terrainGrid(def)?.at(x, z) ?? 0
 }
+
+type P3 = { x: number; y: number; z: number }
+/** Is a straight line clear of the ground? (world points, the grid's map at `anchor`; bots' eyes) */
+export function clearOverGround(grid: TerrainGrid, anchor: P3, a: P3, b: P3) {
+  const L = Math.hypot(b.x - a.x, b.y - a.y, b.z - a.z)
+  const n = Math.ceil(L / grid.cell)
+  for (let k = 1; k < n; k++) {
+    const f = k / n
+    const x = a.x + (b.x - a.x) * f, y = a.y + (b.y - a.y) * f, z = a.z + (b.z - a.z) * f
+    if (y < grid.at(x - anchor.x, z - anchor.z) + anchor.y) return false
+  }
+  return true
+}

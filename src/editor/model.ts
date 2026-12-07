@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 import type { MapDef, Piece, Dir, XZ, Rect, Team, PickupSpot } from '../maps/format'
-import { MAP_MAX_SIZE, mapMaxWidth } from '../maps/format'
+import { MAP_MAX_SIZE, MAP_LARGE_MAX_SIZE, mapMaxWidth } from '../maps/format'
 import { Kit, buildPiece, DIR_DEG } from '../maps/kit'
 import { PALETTE } from '../maps/palette'
 import { mirrorPiece as mirrorPieceZ } from '../maps/data/mirror'
@@ -354,8 +354,9 @@ export function putOnLevel(def: MapDef, kind: Kind, it: Item, level: number) {
   else if (kind === 'piece' || kind === 'spawn' || kind === 'pickup') (it as Piece).y = -depth + ((it as Piece).y ?? 0)
 }
 
-/** A map size the format allows: depth (z) first, then the width the world allows at that depth */
-export function clampSize(w: number, d: number, min = 4): [number, number] {
+/** A map size the format allows: depth (z) first, then the width the world allows at that depth (a large map: up to its own limit) */
+export function clampSize(w: number, d: number, min = 4, large = false): [number, number] {
+  if (large) return [Math.min(MAP_LARGE_MAX_SIZE[0], Math.max(min, w)), Math.min(MAP_LARGE_MAX_SIZE[1], Math.max(min, d))]
   const dd = Math.min(MAP_MAX_SIZE[1], Math.max(min, d))
   return [Math.min(mapMaxWidth(dd), Math.max(min, w)), dd]
 }

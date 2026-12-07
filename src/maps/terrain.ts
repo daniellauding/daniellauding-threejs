@@ -2,7 +2,7 @@ import * as THREE from 'three'
 import type { MapDef, XZ } from './format'
 import type { Kit } from './kit'
 import { materials, waterMaterial, resolveColor, mapPalette } from './palette'
-import { terrainGrid, terrainHeight, fbm, toPath, type TerrainGrid } from './shared.ts'
+import { terrainGrid, terrainHeight, fbm, type TerrainGrid } from './shared.ts'
 
 /**
  * v2 terrain (format.ts `terrain`): the ground as a height field instead of the flat
@@ -383,16 +383,3 @@ export function rayGround(grid: TerrainGrid, anchor: THREE.Vector3, o: THREE.Vec
   return Infinity
 }
 
-/** Is a straight line clear of the ground? (world points; bots' eyes) */
-export function clearOverGround(grid: TerrainGrid, anchor: THREE.Vector3, a: THREE.Vector3, b: THREE.Vector3) {
-  const L = a.distanceTo(b)
-  const n = Math.ceil(L / grid.cell)
-  for (let k = 1; k < n; k++) {
-    const f = k / n
-    const x = a.x + (b.x - a.x) * f, y = a.y + (b.y - a.y) * f, z = a.z + (b.z - a.z) * f
-    if (y < grid.at(x - anchor.x, z - anchor.z) + anchor.y) return false
-  }
-  return true
-}
-
-export { toPath }

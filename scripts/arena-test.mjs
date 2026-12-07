@@ -157,6 +157,16 @@ check('parse rejects junk', parseClientMsg('{nope') === null && parseClientMsg('
   check('silent players time out after 10 s', !t.arena.players.has('b') && t.of('leave').some((m) => m.id === 'b' && m.reason === 'timeout'))
 }
 
+// ---- the map size limit (format.ts): per axis, bounded by the world's circle at the map's anchor
+{
+  const { validateMap, mapMaxWidth } = await import('../src/maps/format.ts')
+  const maps = await Promise.all(['arena1', 'outpost', 'longshot'].map((id) => import(`../src/maps/data/${id}.ts`).then((m) => m.default)))
+  check('size: every map file validates clean (Longshot 120 × 24 included)', maps.every((m) => validateMap(m).length === 0), maps.map((m) => [m.id, validateMap(m)]))
+  const sized = (size) => validateMap({ ...maps[0], size }).filter((w) => /^size/.test(w))
+  check('size: 50 × 50 fits, 51 deep does not, 121 × 24 is too wide, 120 × 24 fits', !sized([50, 50]).length && sized([20, 51]).length === 1 && sized([121, 24]).length === 1 && !sized([120, 24]).length)
+  check('size: the width shrinks with depth (circle)', mapMaxWidth(24) === 120.9 && mapMaxWidth(50) === 78.9 && mapMaxWidth(10) > mapMaxWidth(40))
+}
+
 // ---- maps on the server: Longshot (120 × 24, east-west, two teams) from its own map file
 {
   const s = setup({ rotation: ['longshot'] })

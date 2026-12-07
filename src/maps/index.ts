@@ -21,6 +21,7 @@ export const MAPS: MapEntry[] = [
   { id: 'arena1', name: 'Arena 1', blurb: 'compact 2-team arena, 1v1 / 2v2', load: () => import('./data/arena1').then((m) => m.default) },
   { id: 'outpost', name: 'Outpost', blurb: 'outdoor sample: trees, rocks, vehicles, shack', load: () => import('./data/outpost').then((m) => m.default) },
   { id: 'longshot', name: 'Longshot', blurb: 'long 2-team sniper map: towers, valley, ridge, ditch', load: () => import('./data/longshot').then((m) => m.default) },
+  { id: 'sommardal', name: 'Sommardal', blurb: 'large summer valley (200 × 200 m): river, village, railway, sniper hills, jeeps', load: () => import('./data/sommardal').then((m) => m.default) },
 ]
 
 type Runtime = typeof import('./runtime')

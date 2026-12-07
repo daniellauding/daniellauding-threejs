@@ -26,11 +26,16 @@ const check = (name, ok, info) => {
   console.log(`${ok ? 'ok  ' : 'FAIL'} ${name}${info !== undefined ? '  ' + JSON.stringify(info) : ''}`)
 }
 
-const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, hasTouch: true })
-page.on('pageerror', (e) => { if (!/pointer lock/i.test(e.message)) errors.push(e.message) })
-page.on('console', (m) => { if (m.type() === 'error' && !/pointer lock/i.test(m.text())) errors.push(m.text()) })
-await page.goto(URL_)
-await page.waitForFunction(() => window.__game && !document.getElementById('loading'), null, { timeout: 120000 })
+async function openPage(opts) {
+  const p = await browser.newPage({ viewport: { width: 1280, height: 800 }, ...opts })
+  p.on('pageerror', (e) => { if (!/pointer lock/i.test(e.message)) errors.push(e.message) })
+  p.on('console', (m) => { if (m.type() === 'error' && !/pointer lock/i.test(m.text())) errors.push(m.text()) })
+  await p.goto(URL_, { timeout: 120000 })
+  await p.waitForFunction(() => window.__game && !document.getElementById('loading'), null, { timeout: 120000 })
+  return p
+}
+// a touch-capable page (sections 1–9 include touch swipes); section 10 opens a mouse-only one
+let page = await openPage({ hasTouch: true })
 
 // helpers in the page: key taps, synthetic mouse (movementX/Y as pointer-locked look gets them),
 // the camera's view yaw/pitch, and angle differences
@@ -46,6 +51,7 @@ const PRE = `
   const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a))
   const view = () => { const d = G.camera.getWorldDirection(new T.Vector3()); return { yaw: Math.atan2(d.x, d.z), pitch: Math.asin(d.y) } }
   const r2 = (v) => +v.toFixed(2)
+  const until = async (fn, ms = 4000) => { const t0 = performance.now(); while (!fn()) { if (performance.now() - t0 > ms) return false; await frame() } return true }
 `
 const ev = (code) => page.evaluate(`(async () => { ${PRE} ${code} })()`)
 const shot = (name) => page.screenshot({ path: path.join(OUT, `${name}.png`) })
@@ -107,7 +113,7 @@ const alt = await ev(`
   const during = { lookOff: r2(Math.abs(wrap(v1.yaw - v0.yaw))), body: r2(Math.abs(wrap(G.player.facingYaw - h0))), aim: r2(Math.abs(wrap(G.cam.yaw - y0))), aimPointMoved: r2(G.tps.motion.aimPoint.distanceTo(aim0)) }
   key('AltLeft', 'keyup'); await wait(60)
   const mid = r2(Math.abs(wrap(view().yaw - v0.yaw)))
-  await wait(700)
+  await wait(1500)
   const end = r2(Math.abs(wrap(view().yaw - v0.yaw)))
   return { ...during, mid, end }`)
 check('Alt in FPS: free look reaches behind him', alt.lookOff > 2.5, alt)
@@ -125,13 +131,15 @@ await shot('4-tps-back')
 
 // ---------- 4b. zoomed out, into first person and out again: back at the same distance
 await reset(0)
-const wheel = (dy, n) => `for (let i = 0; i < ${n}; i++) { C.dispatchEvent(new WheelEvent('wheel', { deltaY: ${dy}, bubbles: true, cancelable: true })); await frame() }`
+// one scroll gesture: the events come back to back, as from a wheel (a loaded headless
+// page can stretch even a 10 ms timer past a second, which would split the gesture)
+const wheel = (dy, n) => `for (let i = 0; i < ${n}; i++) C.dispatchEvent(new WheelEvent('wheel', { deltaY: ${dy}, bubbles: true, cancelable: true }))`
 const mem = await ev(`
   ${wheel(120, 13)}; await wait(300); const d0 = G.cam.distance, p0 = G.cam.pitch
   await tap('KeyF'); await wait(400); const fps = !G.cam.thirdPerson; await tap('KeyF'); await wait(400)
   const viaF = { fps, d0: r2(d0), d: r2(G.cam.distance), cur: r2(G.cam.currentDistance), dp: r2(G.cam.pitch - p0) }
   await wait(500)
-  ${wheel(-120, 5)}; await wait(700); const d1 = G.cam.distance
+  ${wheel(-120, 5)}; await wait(1500); const d1 = G.cam.distance
   ${wheel(-120, 30)}; await wait(300); const fps2 = !G.cam.thirdPerson
   ${wheel(120, 1)}; await wait(400)
   const viaScroll = { fps: fps2, d1: r2(d1), d: r2(G.cam.distance) }
@@ -168,9 +176,9 @@ check('3P AIM: mouse right turns the view right', rAim.dYaw < -0.3, rAim)
 const far = await ev(`G.cam.distance = G.cam.currentDistance = 20; await wait(400); const a = view(), h0 = G.player.facingYaw; await drag(2, 300, 0); await wait(200); return { ads: r2(G.tps.rig.ads), dYaw: r2(wrap(view().yaw - a.yaw)), body: r2(Math.abs(wrap(G.player.facingYaw - h0))) }`)
 check('3P far orbit: right-drag still orbits (no zoom, body stays)', far.ads < 0.05 && far.dYaw < -0.3 && far.body < 0.01, far)
 
-// ---------- 7. classic mode (Tab): right-drag turns him to face away from the camera, as in WoW
+// ---------- 7. classic mode (M): right-drag turns him to face away from the camera, as in WoW
 await reset(0)
-const cl = await ev(`await tap('Tab'); await wait(100); await drag(2, 300, 0); await wait(200); const v = view(); const r = { body: r2(G.player.facingYaw), viewYaw: r2(v.yaw), off: r2(Math.abs(wrap(G.player.facingYaw - v.yaw))) }; await tap('Tab'); await wait(300); if (!G.cam.thirdPerson) { G.toggleFpsMode(); await wait(100) } return r`)
+const cl = await ev(`await tap('KeyM'); await wait(100); await drag(2, 300, 0); await wait(200); const v = view(); const r = { body: r2(G.player.facingYaw), viewYaw: r2(v.yaw), off: r2(Math.abs(wrap(G.player.facingYaw - v.yaw))) }; await tap('KeyM'); await wait(300); if (!G.cam.thirdPerson) { G.toggleFpsMode(); await wait(100) } return r`)
 check('classic mode: right-drag turns him to face where the camera looks (not towards it)', cl.off < 0.15, cl)
 
 // ---------- 8. third person keeps its orbit feel (regression)
@@ -195,6 +203,99 @@ const touch = await ev(`
   return { dPitch: r2(b.pitch - a.pitch), dYaw: r2(wrap(c.yaw - b.yaw)) }`)
 check('touch FPS: swipe down tilts the view down (same as in third person)', touch.dPitch < -0.1, touch)
 check('touch FPS: swipe right turns right', touch.dYaw < -0.3, touch)
+
+// ---------- 10. pointer lock, right-click menu, fullscreen (the browser APIs are stubbed: headless cannot lock)
+await page.close()
+page = await openPage({})
+await ev(`await wait(1500)`)
+await reset(0)
+await ev(`
+  window.__lockCalls = []
+  C.requestPointerLock = (o) => { window.__lockCalls.push(o ?? null); return Promise.resolve() }
+  let fakeLock = null
+  Object.defineProperty(document, 'pointerLockElement', { configurable: true, get: () => fakeLock })
+  window.__setLock = (on) => { fakeLock = on ? C : null; document.dispatchEvent(new Event('pointerlockchange')) }
+  window.__fsCalls = 0
+  document.documentElement.requestFullscreen = () => { window.__fsCalls++; return Promise.resolve() }
+  document.exitPointerLock = () => window.__setLock(false)`)
+const realClick = async (button = 'left') => { await page.mouse.click(640, 420, { button }); await page.waitForTimeout(150) }
+{
+  const rifle = `G.interactions.items.find((i) => i.config.name === 'Rifle')`
+  await ev(`const p = ${rifle}.model.position; G.player.position.set(p.x + 0.9, 0, p.z); G.player.facingYaw = Math.PI; G.cam.yaw = 0; G.cam.distance = G.cam.currentDistance = 5; await wait(400); await G.handleInteraction(); await wait(1200); G.player.position.set(0, 0, 30); await wait(300)`)
+  const near = await ev(`window.__lockCalls.length = 0; return { holding: G.weapon.holding, ammo: G.weapon.ammo }`)
+  await realClick()
+  const nearR = await ev(`return { calls: window.__lockCalls.length, raw: window.__lockCalls[0]?.unadjustedMovement === true, ammo: G.weapon.ammo }`)
+  check('shoulder range: a click on the view asks for the pointer lock (raw mouse) and does not fire', near.holding && nearR.calls >= 1 && nearR.raw && nearR.ammo === near.ammo, { near, nearR })
+  await ev(`window.__setLock(true)`)
+  await realClick()
+  const shot = await ev(`return { ammo: G.weapon.ammo }`)
+  check('captured: the next click fires', shot.ammo === near.ammo - 1, shot)
+  const look = await ev(`const a = view(); await move(150, 0); await wait(100); return { dYaw: r2(wrap(view().yaw - a.yaw)) }`)
+  check('captured in third person: the mouse looks without a button held, right turns right', look.dYaw < -0.15, look)
+  // Esc: the browser takes the lock away → click to play
+  const esc = await ev(`window.__setLock(false); await wait(150); const o = document.getElementById('play-overlay'); return { shown: !!o && !o.classList.contains('hidden'), text: o?.textContent }`)
+  check('Esc released the mouse: "Click to play" is shown', esc.shown, esc)
+  const ammo0 = await ev(`window.__lockCalls.length = 0; return G.weapon.ammo`)
+  await realClick()
+  const re = await ev(`return { calls: window.__lockCalls.length, ammo: G.weapon.ammo }`)
+  check('"Click to play": the click captures the mouse again and does not fire', re.calls >= 1 && re.ammo === ammo0, re)
+  await ev(`window.__setLock(true); await wait(150)`)
+  const swap = await ev(`await tap('Digit1'); await wait(200); await tap('KeyF'); await wait(300); const a = document.pointerLockElement === C; await tap('KeyF'); await wait(300); return { keptThroughWeaponAndMode: a && document.pointerLockElement === C }`)
+  check('the lock stays through a weapon switch and 3P ↔ 1P', swap.keptThroughWeaponAndMode, swap)
+  const far = await ev(`for (let i = 0; i < 12; i++) { C.dispatchEvent(new WheelEvent('wheel', { deltaY: 120, bubbles: true, cancelable: true })); await frame() } await wait(200); const released = document.pointerLockElement === null; window.__lockCalls.length = 0; return { released, dist: r2(G.cam.distance) }`)
+  await realClick()
+  const farR = await ev(`await wait(100); const o = document.getElementById('play-overlay'); return { calls: window.__lockCalls.length, overlay: !o.classList.contains('hidden') }`)
+  check('far orbit: zooming out lets the mouse go, a click there does not capture it, no overlay', far.released && farR.calls === 0 && !farR.overlay, { far, farR })
+  const menu = await ev(`G.cam.distance = G.cam.currentDistance = 5; await wait(200); window.__setLock(true); key('Escape'); await wait(200); const r = { released: document.pointerLockElement === null, menu: !document.getElementById('game-menu').classList.contains('hidden') }; key('Escape'); await wait(200); return r`)
+  check('Esc menu open: the mouse is released for the menu', menu.released && menu.menu, menu)
+  // right button: never the browser's context menu
+  const ctx = await ev(`let prevented = null; const h = (e) => { prevented = e.defaultPrevented }; window.addEventListener('contextmenu', h); const e = new MouseEvent('contextmenu', { bubbles: true, cancelable: true, button: 2 }); C.dispatchEvent(e); window.removeEventListener('contextmenu', h); return { prevented }`)
+  check('right-click on the view: no browser context menu', ctx.prevented === true, ctx)
+  // fullscreen: button top right, Esc-menu entry, Shift+Enter (chat stays shut)
+  const fs = await ev(`const b = document.getElementById('fullscreen-btn'); if (!b) return { button: false }; const r = b.getBoundingClientRect(); b.click(); await wait(50); const viaBtn = window.__fsCalls; const mb = document.querySelector('#game-menu [data-action="fullscreen"]'); document.dispatchEvent(new KeyboardEvent('keydown', { code: 'Enter', key: 'Enter', shiftKey: true, bubbles: true, cancelable: true })); await wait(100); return { button: true, label: b.getAttribute('aria-label'), topRight: r.top < 60 && r.right > innerWidth - 60, viaBtn, viaKeys: window.__fsCalls - viaBtn, menuEntry: !!mb && !mb.hidden, chat: document.getElementById('chat-input').classList.contains('active') }`)
+  check('fullscreen: button top right and in the Esc menu; button and Shift+Enter call requestFullscreen; chat stays shut', fs.button && fs.topRight && fs.viaBtn === 1 && fs.viaKeys === 1 && fs.menuEntry && !fs.chat, fs)
+  await ev(`window.__setLock(false)`)
+
+  // ---------- 11. Tab = scoreboard (held), M = camera mode, Esc menu "Game" section
+  await reset(0)
+  const tab = await ev(`
+    const t0 = G.cam.thirdPerson, log0 = document.getElementById('chat-log').textContent.length
+    const down = new KeyboardEvent('keydown', { code: 'Tab', key: 'Tab', bubbles: true, cancelable: true })
+    document.dispatchEvent(down)
+    const ok = await until(() => { const s = document.getElementById('mp-score'); return s && !s.classList.contains('hidden') }, 8000)
+    const s = document.getElementById('mp-score')
+    const rows = s ? s.textContent : ''
+    document.dispatchEvent(new KeyboardEvent('keyup', { code: 'Tab', key: 'Tab', bubbles: true }))
+    await wait(200)
+    return { prevented: down.defaultPrevented, shown: ok, hasYou: rows.includes('You'), hidden: !!s && s.classList.contains('hidden'), modeSame: G.cam.thirdPerson === t0, noModeMsg: !document.getElementById('chat-log').textContent.slice(log0).includes('mode') }`)
+  check('Tab held: scoreboard (him, no bots yet) shown; released: hidden; no focus jump, camera mode unchanged', tab.prevented && tab.shown && tab.hasYou && tab.hidden && tab.modeSame && tab.noModeMsg, tab)
+  const mKey = await ev(`await tap('KeyM'); await wait(200); const classic = document.getElementById('chat-log').textContent.includes('Classic mode'); await tap('KeyM'); await wait(300); const fps = !G.cam.thirdPerson; await tap('KeyM'); await wait(300); return { classic, fps, back: G.cam.thirdPerson }`)
+  check('M cycles the camera mode (Free → Classic → FPS → Free)', mKey.classic && mKey.fps && mKey.back, mKey)
+  const game = await ev(`
+    key('Escape'); await wait(200)
+    const q = (a) => document.querySelector('#game-menu [data-action="' + a + '"]')
+    const has = !!q('respawn') && !!q('bot-add') && !!q('bot-clear')
+    await until(() => /Bots: 0/.test(q('bot-add').textContent), 8000)
+    const l0 = q('bot-add').textContent
+    q('bot-add').click(); await until(() => /Bots: 1/.test(q('bot-add').textContent), 8000)
+    q('bot-add').click(); await until(() => /Bots: 2/.test(q('bot-add').textContent), 8000)
+    const l2 = q('bot-add').textContent, n2 = G.bots ? null : null
+    q('bot-clear').click(); await until(() => /Bots: 0/.test(q('bot-add').textContent), 8000)
+    const l3 = q('bot-add').textContent, clearOff = q('bot-clear').disabled
+    G.player.position.set(40, 0, 40); G.arsenal.health.hp = 35; G.weapon.ammo = 2
+    q('respawn').click(); await wait(300)
+    const p = G.player.position
+    return { has, l0, l2, l3, clearOff, menuClosed: document.getElementById('game-menu').classList.contains('hidden'), pos: [r2(p.x), r2(p.z)], hp: G.arsenal.health.hp, ammo: G.weapon.ammo, behind: r2(Math.abs(wrap(G.cam.yaw - (G.player.facingYaw + Math.PI)))) }`)
+  check('Esc menu: Respawn, Add bot, Remove bots are there', game.has, game)
+  check('Esc menu: Add bot counts up (Bots: 0 → 1 → 2), Remove bots back to 0', /Bots: 0/.test(game.l0) && /Bots: 2/.test(game.l2) && /Bots: 0/.test(game.l3) && game.clearOff, game)
+  check('Esc menu: Respawn puts him at the spawn, full health and ammo, camera behind, menu closed', game.menuClosed && Math.hypot(game.pos[0], game.pos[1]) < 1 && game.hp === 100 && game.ammo === 10 && game.behind < 0.05, game)
+
+  // a touch screen gets neither the lock nor the button (mobile unchanged)
+  const tp = await openPage({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
+  const mob = await tp.evaluate(`(async () => { const C = window.__game.renderer.domElement; let calls = 0; C.requestPointerLock = () => { calls++; return Promise.resolve() }; C.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true })); return { calls, button: !!document.getElementById('fullscreen-btn'), overlay: !!document.querySelector('#play-overlay:not(.hidden)') } })()`)
+  check('touch screen: no pointer lock, no fullscreen button, no overlay', mob.calls === 0 && !mob.button && !mob.overlay, mob)
+  await tp.close()
+}
 
 check('no page errors', errors.length === 0, errors.slice(0, 5))
 await browser.close()

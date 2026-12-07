@@ -1,5 +1,6 @@
 import type { EnvironmentType } from '../environment'
 import { addChatMessage, isChatActive } from './chat'
+import { fullscreenSupported, toggleFullscreen, onFullscreenChange } from './fullscreen'
 
 // --- GUI Menu (Esc or Start button) ---
 export const menuEl = document.createElement('div')
@@ -14,9 +15,17 @@ menuEl.innerHTML = `
     <button class="menu-btn" data-action="env-forest">Forest</button>
     <button class="menu-btn" data-action="env-city">City</button>
     <div class="menu-divider"></div>
+    <div class="menu-game" hidden>
+      <button class="menu-btn" data-action="respawn">Respawn</button>
+      <button class="menu-btn" data-action="bot-add">Add bot</button>
+      <button class="menu-btn" data-action="bot-clear">Remove bots</button>
+      <p class="menu-note" hidden></p>
+      <div class="menu-divider"></div>
+    </div>
     <div class="menu-maps"></div>
     <a class="menu-btn menu-editor" href="/editor.html" hidden>Map editor</a>
     <div class="menu-divider"></div>
+    <button class="menu-btn" data-action="fullscreen" hidden>Fullscreen</button>
     <button class="menu-btn" data-action="help">Controls Help</button>
   </div>
 `
@@ -27,9 +36,12 @@ export function isMenuOpen(): boolean {
   return menuOpen
 }
 
+const openListeners: Array<() => void> = []
+
 export function toggleMenu() {
   menuOpen = !menuOpen
   menuEl.className = menuOpen ? '' : 'hidden'
+  if (menuOpen) for (const fn of openListeners) fn()
 }
 
 interface MenuDeps {
@@ -40,6 +52,16 @@ interface MenuDeps {
     current: () => string
     switchTo: (id: string) => void
     onChange: (fn: (id: string) => void) => void
+  }
+  /** "Game" section: respawn and bots (src/main.ts) */
+  game?: {
+    /** false online: the server respawns you */
+    canRespawn: () => boolean
+    respawn: () => void
+    /** null while bots cannot run (online); else how many there are */
+    bots: () => Promise<number | null>
+    addBot: () => Promise<void>
+    clearBots: () => Promise<void>
   }
 }
 
@@ -73,6 +95,44 @@ export function initMenu(deps: MenuDeps) {
   try { editorOptIn ||= localStorage.getItem('gubbe-editor:seen') === '1' } catch { /* storage blocked */ }
   editorLink.hidden = !deps.maps || !editorOptIn
 
+  // Game: respawn, bots (labels follow the state each time the menu opens)
+  const gameEl = menuEl.querySelector('.menu-game') as HTMLElement
+  const respawnBtn = gameEl.querySelector('[data-action="respawn"]') as HTMLButtonElement
+  const addBtn = gameEl.querySelector('[data-action="bot-add"]') as HTMLButtonElement
+  const clearBtn = gameEl.querySelector('[data-action="bot-clear"]') as HTMLButtonElement
+  const note = gameEl.querySelector('.menu-note') as HTMLElement
+  const setOff = (b: HTMLButtonElement, off: boolean, why = '') => {
+    b.disabled = off
+    b.title = off ? why : ''
+  }
+  const syncGame = async () => {
+    const g = deps.game
+    if (!g) return
+    const online = !g.canRespawn()
+    setOff(respawnBtn, online, 'Online the server respawns you')
+    const n = await g.bots()
+    addBtn.textContent = n === null ? 'Add bot' : `Add bot (Bots: ${n})`
+    setOff(addBtn, n === null, 'Bots are offline only')
+    setOff(clearBtn, n === null || n === 0, n === null ? 'Bots are offline only' : 'No bots')
+    const why = [online ? 'Online the server respawns you' : '', n === null ? 'bots are offline only' : ''].filter(Boolean).join('; ')
+    note.textContent = why ? why[0].toUpperCase() + why.slice(1) + '.' : ''
+    note.hidden = !why
+  }
+  if (deps.game) {
+    gameEl.hidden = false
+    openListeners.push(() => void syncGame())
+  }
+
+  // Fullscreen: only where the page can go fullscreen (not iPhone Safari, not touch)
+  const fsBtn = menuEl.querySelector('[data-action="fullscreen"]') as HTMLButtonElement
+  if (fullscreenSupported()) {
+    fsBtn.hidden = false
+    onFullscreenChange((on) => {
+      fsBtn.textContent = on ? 'Exit fullscreen' : 'Fullscreen'
+      fsBtn.setAttribute('aria-pressed', String(on))
+    })
+  }
+
   // Menu button clicks
   menuEl.addEventListener('click', (e) => {
     const target = e.target as HTMLElement
@@ -81,6 +141,14 @@ export function initMenu(deps: MenuDeps) {
 
     if (action === 'resume') {
       toggleMenu()
+    } else if (action === 'respawn') {
+      if (!deps.game?.canRespawn()) return
+      deps.game.respawn()
+      toggleMenu()
+    } else if (action === 'bot-add') {
+      void deps.game?.addBot().then(syncGame)
+    } else if (action === 'bot-clear') {
+      void deps.game?.clearBots().then(syncGame)
     } else if (action.startsWith('env-')) {
       const envName = action.slice(4) as EnvironmentType
       deps.switchEnvironment(envName)
@@ -89,8 +157,11 @@ export function initMenu(deps: MenuDeps) {
     } else if (action.startsWith('map-')) {
       deps.maps?.switchTo(action.slice(4))
       toggleMenu()
+    } else if (action === 'fullscreen') {
+      void toggleFullscreen()
+      toggleMenu()
     } else if (action === 'help') {
-      addChatMessage('* Controls: WASD move | Right-drag orbit | Tab mode | E emotes | Enter chat | G interact | Z prone | Space jump | Shift sprint | Esc menu', 'system-msg')
+      addChatMessage('* Controls: WASD move | Click to capture the mouse (Esc frees it) | Right aim | Drag orbit when zoomed out | M camera mode | Tab scoreboard (hold) | E emotes | Enter chat | G interact | Z prone | Space jump | Shift sprint | Esc menu | Shift+Enter fullscreen', 'system-msg')
       toggleMenu()
     }
   })

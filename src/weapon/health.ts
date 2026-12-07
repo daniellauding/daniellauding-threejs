@@ -86,6 +86,25 @@ export class Health {
     this.dead = false
   }
 
+  /**
+   * Offline "Respawn" (Esc menu): back on his feet at a spawn now, full health, not
+   * counted as a death. Online the server owns this (returns null).
+   */
+  respawnNow() {
+    if (this.server) return null
+    const { player } = this.deps
+    const s = this.deps.spawn()
+    this.dead = false
+    this.hp = MAX_HEALTH
+    this.armor = 0
+    player.isProne = false
+    player.position.copy(s.p)
+    player.velocity.set(0, 0, 0)
+    player.facingYaw = s.yaw
+    this.emit({ t: 'respawn' })
+    return s
+  }
+
   private die(from: string) {
     this.dead = true
     this.deathT = 0

@@ -12,6 +12,7 @@ import { scene, camera, renderer, registerCollidable, refreshCollidableFor, scen
 import { initChat, addChatMessage, addChatCommand, isChatActive } from './ui/chat'
 import { initEmotePanel, emotePanel } from './ui/emotePanel'
 import { initMenu } from './ui/menu'
+import { initFullscreen } from './ui/fullscreen'
 import { initKeyboard, toggleFpsMode, isAiming, cancelAim, isFpsMode, cam, keys, actionHooks } from './input/keyboard'
 import { props } from './props'
 import { initTouch } from './input/touch'
@@ -238,6 +239,7 @@ weapon.react = (obj, dir, strength) => arsenal.physics.hit(obj, dir, strength)
   pr?.addEventListener('pointerdown', (e) => { if (pr.classList.contains('hidden')) return; e.preventDefault(); e.stopPropagation(); void handleInteraction() })
 }
 initKeyboard({ player, character, interactions, interactionAnims, handleInteraction, throwHeld, shoot: () => weapon.shoot(), reload: () => weapon.reload() })
+initFullscreen()
 initTouch()
 initTouchAim()
 initGamepad()
@@ -254,6 +256,22 @@ addChatCommand(mapCommand)
 initMenu({
   switchEnvironment: (env) => { leaveMap(); switchEnvironment(env) },
   maps: { list: MAPS, current: currentMap, switchTo: (id) => void switchMap(id), onChange: onMapChange },
+  game: {
+    canRespawn: () => !arsenal.health.server,
+    respawn: () => {
+      // a spawn of this map (his team's on a team map), full health and ammo, camera behind him
+      const s = arsenal.health.respawnNow()
+      if (!s) return
+      arsenal.refillAmmo()
+      weapon.ammo = weapon.mag
+      if (character.model) character.model.rotation.y = s.yaw
+      cam.yaw = s.yaw + Math.PI
+      addChatMessage('* Respawned', 'system-msg')
+    },
+    bots: () => bots().then((b) => (b.available ? b.list.length : null)),
+    addBot: () => bots().then((b) => b.command('add')),
+    clearBots: () => bots().then((b) => b.command('clear')),
+  },
 })
 // Third-person layer: sprint/slide/mantle, mount, camera rig (after the weapon: it gates shots)
 initTps({ player, character, interactions, state: interactionState, weapon, say: (m) => addChatMessage(m, 'system-msg') })
@@ -356,6 +374,13 @@ document.addEventListener('keydown', (e) => {
   if (e.code !== 'KeyB' || e.repeat || isChatActive()) return
   void bots().then((b) => b.command('add'))
 })
+// Tab held = scoreboard (offline: him and the bots; online src/net/game.ts shows the server's)
+const tabScore = (on: boolean) => (e: KeyboardEvent) => {
+  if (e.code !== 'Tab' || e.repeat || (on && isChatActive())) return
+  void bots().then((b) => b.showScore(on))
+}
+document.addEventListener('keydown', tabScore(true))
+document.addEventListener('keyup', tabScore(false))
 
 // --- Test hook (?test=1): read-only access for the screenshot/QA scripts ---
 if (new URLSearchParams(location.search).has('test')) {

@@ -142,6 +142,28 @@ are set, so nothing about them is built or checked).
   grip, turning, seat height); the body tilts with the ground and the wheels turn. Against map
   boxes the driver is 1 m wide. Left on their own away from their spot they go back there after
   60 s (a respawn).
+  - **Vehicles 2** (`src/tps/vehicleSim.ts`): off a ramp, a crest or a rock at speed they fly
+    (the ground's climb rate, 14 m/s² down); keys pressed in the air tilt them (W/S pitch,
+    A/D roll; one held since take-off does not). They land on springs (the body dips, the
+    camera shakes); faster than 13 m/s down costs hit points, and landing more than ~50° off
+    level sideways (~70° nose/tail) rolls them over: the driver tumbles out, it rights itself
+    after 4 s, or G next to it does it at once. Hit points: jeep 300, quad 150. Rail (100),
+    machinegun (8), rockets and grenades (their splash × 1.5), crashes (losing > 7 m/s at once)
+    and hard landings hurt them; under half they smoke, under a quarter they burn (the HUD's
+    bar goes amber, then red, and the chat says get out) and burn down in ~4 s, then blow up:
+    7 m blast, 70 to the driver (thrown out), up to 90 to someone standing near, damage to
+    vehicles near. The burnt-out wreck stays 60 s, then a new one stands at its spot. Got out
+    at speed, a vehicle rolls on and stops; the map's edge holds them in the air and on the
+    ground (running into it is not a crash).
+  - The weapons' side is one call per hit path (`vehicleHits` in vehicleSim.ts): `collect` in
+    `Weapon.collectHitList`, `hit(obj, damage)` before the target check in the rail and the
+    machinegun, `splash(at, radius, damage)` in `Arsenal.explode`, `remoteShot(end, damage)`
+    for other players' bullets (src/net/game.ts). A new weapon calls `hit` / `splash` the same way.
+  - Multiplayer (no protocol change): the snapshot's mount tag says `Jeep` / `Quad` with
+    ` smoke` / ` fire`, and `Jeep wreck` for 1.5 s after it blew up; others draw that vehicle
+    under the driver (smoke, flames, the blast and a wreck that stays 60 s). The driver's own
+    client owns its hit points: others' rail and machinegun shots that land on it (relayed
+    `shot` / `fire`) and their rockets (`boom`) hurt it there.
 - **`border`**: a red line on the ground round the playable box. **`backdrop`**: mountains far
   outside (one merged mesh, no collision, not in the fog: tinted toward the haze instead).
 - **`tree` kind `palm`**: a leaning trunk and a crown of fronds.
@@ -170,6 +192,7 @@ are set, so nothing about them is built or checked).
 | Ängen / Bruket | A's and B's near points: a meadow with hay and stone walls, a sawmill with log piles; rings, a horse each |
 | Kullen / Utsikten | A's and B's sniper hills (15 m): rocks along the brow, a hunting stand 4 m up with a ladder; the village, the tower and the bridge are 70–100 m away, within the railgun's 120 m; the other team's spawn is not |
 | Klippan / Stenhällen | rocky knolls on either side of the river |
+| Hopp (`jump-a`, `jump-b`, `jump-station`, `jump-east`) | kicker ramps for the vehicles (1.6 m over 6 m) with open ground beyond: beside the road out of base A (north), towards Bruket from base B (east), a rock slab west of the station (west), one east of the village (north); a jeep at speed flies ~25–30 m |
 
 QA: `node scripts/sommardal-qa.mjs` (env `SCENE_URL`, `OUT`, `FPS_SECONDS`): loads it, spawns on
 the ground, walks the terrain, the crosshair on a hillside, up Kullen and its stand, the stand's
@@ -529,9 +552,12 @@ that limit; ask for smaller changes or a map in steps. Local: `ai=<url>` in the 
 - The underground has one depth per map; no rooms under rooms.
 - Ladders are a simple volume (no climbing animation: he walks in place).
 - Explosive barrels are only a look.
-- Vehicles: other players see a horse under someone driving (the snapshot only says "mounted");
-  vehicles are per client like the horses (not synced); the driver collides as a 1 m round body,
-  not the jeep's box; no damage, no passenger seat, bots do not drive. Rings are painted only
+- Vehicles: parked ones are per client like the horses (not synced: others see the one you
+  drive under you, and the parked copy still at its spot); the driver's client owns its hit
+  points; an exploding vehicle hurts players only offline (online the server owns hp); the
+  driver collides as a 1 m round body, not the jeep's box; the rider sits upright while the body
+  tilts in the air; no passenger seat, bots do not drive or shoot vehicles. Older clients see no
+  mount under a driver (the tag is no longer `Horse`). Rings are painted only
   (no capture rules yet). The railgun's 120 m (`RAIL_RANGE`) is the longest shot.
 - A turned piece collides as its axis-aligned bounds, so long turned decks (bridges) would be
   much wider than they look: keep them on the axes, or build them from short pieces (the wagons).

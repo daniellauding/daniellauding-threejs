@@ -4,7 +4,10 @@ import { registerCollidable, refreshCollidableFor, unregisterCollidables } from 
 import { buildHorse, animateHorse, type Horse } from './horse'
 import type { MountSystem } from './mount'
 import { buildVehicle, type VehicleKind } from './vehicle'
-import { mapHooks } from '../maps/hooks'
+import {
+  vehicleWorld, vehicleHooks, tickVehicle, coast, rightVehicle, markWreck, resetVehicle, blastFx, blastVehicles,
+  WRECK_TIME, BLAST_RADIUS, BLAST_HURT, BLAST_DRIVER,
+} from './vehicleSim'
 
 /**
  * Horses standing out in the arena (besides the one X summons). Walk up: the
@@ -74,6 +77,7 @@ export class Stable {
     this.interactions.add(item)
     horse.root.userData.skipWhenActive = item
     registerCollidable(horse.root)
+    if (horse.veh) vehicleWorld.local.add(horse)
     const p: Placed = { horse, item, home: new THREE.Vector3(x, y, z), homeYaw: yaw, idleT: 0, phase: Math.random() * 6, flinchT: 0, returning: false, speed: 0 }
     this.horses.push(p)
     return p
@@ -84,7 +88,7 @@ export class Stable {
     if (this.riding && list.includes(this.riding) && this.mount.mounted) this.mount.dismount('')
     const gone = new Set(list)
     const roots = new Set<THREE.Object3D>(list.map((p) => p.horse.root))
-    for (const p of list) p.horse.root.removeFromParent()
+    for (const p of list) { p.horse.root.removeFromParent(); vehicleWorld.local.delete(p.horse) }
     unregisterCollidables(roots)
     const items = this.interactions.items
     for (let i = items.length - 1; i >= 0; i--) if (list.some((p) => p.item === items[i])) items.splice(i, 1)
@@ -100,7 +104,12 @@ export class Stable {
   ride(item: Interactable) {
     const p = this.horses.find((h) => h.item === item)
     if (!p || this.mount.mounted || this.mount.casting) return false
+    const veh = p.horse.veh
+    if (veh?.wreck) return false
+    // on its side: G puts it back on its wheels first
+    if (veh?.flip) { rightVehicle(p.horse); return true }
     item.isActive = true
+    if (veh) vehicleWorld.driven = p.horse
     this.riding = p
     p.returning = false
     p.flinchT = 0
@@ -115,27 +124,80 @@ export class Stable {
     p.speed = 0
     p.horse.root.scale.setScalar(1)
     if (this.riding === p) this.riding = null
+    if (vehicleWorld.driven === p.horse) vehicleWorld.driven = null
+    if (p.horse.veh) { p.horse.veh.settled = false; p.horse.veh.air = false }
     refreshCollidableFor(p.horse.root)
   }
 
-  /** A vehicle nobody drives: on the ground; left away from its spot, back there after a while */
+  /**
+   * A vehicle nobody drives: it rolls on and settles on the ground; left away from its
+   * spot it is back there after a while, a wreck after WRECK_TIME (a new one)
+   */
   private parked(p: Placed, dt: number) {
     const root = p.horse.root
-    if (root.position.distanceTo(p.home) > 2) {
+    const veh = p.horse.veh!
+    if (veh.wreck) {
+      veh.wreckT += dt
+      if (veh.wreckT >= WRECK_TIME) {
+        resetVehicle(p.horse)
+        root.position.copy(p.home)
+        root.rotation.y = p.homeYaw
+        p.idleT = 0
+        p.item.config.promptText = 'Press G to drive'
+        refreshCollidableFor(root)
+      }
+    } else if (root.position.distanceTo(p.home) > 2) {
       p.idleT += dt
       if (p.idleT >= VEHICLE_BACK) {
         root.position.copy(p.home)
         root.rotation.y = p.homeYaw
+        veh.vel.set(0, 0, 0)
+        rightVehicle(p.horse)
         p.idleT = 0
         refreshCollidableFor(root)
       }
     } else p.idleT = 0
-    const f = mapHooks.floorAt
-    if (f) {
-      const y = f(root.position.x, root.position.y + 1, root.position.z)
-      if (Math.abs(y - root.position.y) > 0.01) { root.position.y = y; refreshCollidableFor(root) }
+    const turning = veh.flipK > 0 && veh.flipK < 1
+    const moved = coast(p.horse, dt)
+    p.horse.ride!.animate(p.horse, Math.hypot(veh.vel.x, veh.vel.z), dt)
+    if (moved || turning || veh.flipK !== p.horse.body.userData.flipK) {
+      p.horse.body.userData.flipK = veh.flipK
+      refreshCollidableFor(root)
     }
-    p.horse.ride!.animate(p.horse, 0, dt)
+    // on its side its bounds are wider (the player is held further off): the prompt reaches further
+    p.item.config.radius = veh.flipK > 0 ? 4.2 : 3.2
+  }
+
+  /**
+   * Hit points at 0: the blast (the driver is thrown out and hurt, whoever stands near
+   * is hurt, vehicles near take damage), then a burnt-out wreck where it stood
+   */
+  private explode(p: Placed) {
+    const h = p.horse
+    const at = h.root.position.clone()
+    at.y += 0.9
+    const label = h.ride!.label.toLowerCase()
+    markWreck(h)
+    p.item.config.promptText = `Burnt-out ${label}`
+    blastFx(at)
+    const pl = vehicleHooks.player
+    if (p === this.riding && this.mount.mounted) {
+      vehicleWorld.boom = { tag: `${h.ride!.label} wreck`, until: performance.now() + 1500 }
+      this.mount.dismount(`* The ${label} blew up`)
+      if (pl) { pl.velocity.y = Math.max(pl.velocity.y, 7); pl.isGrounded = false }
+      vehicleHooks.hurt?.(BLAST_DRIVER, `the ${label} blowing up`)
+    } else if (pl) {
+      const d = pl.position.distanceTo(at)
+      if (d < BLAST_RADIUS) {
+        const k = 1 - d / BLAST_RADIUS
+        pl.velocity.x += (pl.position.x - at.x) / Math.max(d, 0.5) * 9 * k
+        pl.velocity.z += (pl.position.z - at.z) / Math.max(d, 0.5) * 9 * k
+        pl.velocity.y = Math.max(pl.velocity.y, 6 * k)
+        pl.isGrounded = false
+        vehicleHooks.hurt?.(Math.round(BLAST_HURT * k), `a ${label} blowing up`)
+      }
+    }
+    blastVehicles(at, h)
   }
 
   /** A riderless horse that was hit flinches (true: it was one of ours) */
@@ -160,6 +222,8 @@ export class Stable {
   update(dt: number) {
     this.t += dt
     this.interactions.blockMount = this.mount.mounted || this.mount.casting
+    // vehicles: burning down, smoke and flames, blowing up (the driven one too)
+    for (const p of this.horses) if (p.horse.veh && tickVehicle(p.horse, dt)) this.explode(p)
     for (const p of this.horses) {
       if (p === this.riding) continue
       const root = p.horse.root

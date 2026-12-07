@@ -26,6 +26,7 @@ import { Projectiles, type Proj } from './projectiles'
 import { Physics } from './physics'
 import { Health } from './health'
 import { Pickups, type Pickup } from './pickups'
+import { vehicleHits } from '../tps/vehicleSim'
 
 /**
  * Weapons 2: slots 1–4 on top of the railgun (src/weapon/index.ts, unchanged
@@ -630,6 +631,7 @@ export class Arsenal {
     this.fx.explosion(at, s.radius)
     weapon.effects.impact(at, UP, null)
     this.physics.splash(at, s.radius, s.knock)
+    vehicleHits.splash(at, s.radius, s.damage)
     for (const t of weapon.targets.list) {
       if (t.broken) continue
       t.root.getWorldPosition(_p)

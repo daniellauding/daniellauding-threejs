@@ -3,6 +3,7 @@ import type { Character } from '../character'
 import type { Interactable, InteractionManager } from '../interactable'
 import { scene, camera, ground, sceneObjects } from '../scene'
 import { mapHooks } from '../maps/hooks'
+import { vehicleHits } from '../tps/vehicleSim'
 import { cam, keys, isAiming } from '../input/keyboard'
 import { propFor } from '../props'
 import { twoBoneIK, rotateWorld } from '../me/ik'
@@ -357,6 +358,7 @@ export class Weapon {
     this.targets.collectAlive(list)
     this.shotHook?.collect(list)
     damageables.collect(list)
+    vehicleHits.collect(list)
     for (const o of sceneObjects) list.push(o)
     for (const it of this.deps.interactions.items) if (!it.isActive && it.model) list.push(it.model)
     if (ground.visible) list.push(ground) // hidden under a loaded map: its own floor counts (and has holes)

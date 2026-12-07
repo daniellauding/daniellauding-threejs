@@ -1,7 +1,7 @@
 import * as THREE from 'three'
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Horse, RideProfile } from './horse'
-import { mapHooks } from '../maps/hooks'
+import { newVehicleState, poseBody } from './vehicleSim'
 
 /**
  * Vehicles you drive like the horses (src/tps/mount.ts, stable.ts): a jeep and a quad
@@ -11,36 +11,17 @@ import { mapHooks } from '../maps/hooks'
  * its wheels). Facing +z, wheels on y = 0; the driver's seat is over the root.
  */
 
-export type VehicleKind = 'jeep' | 'quad'
+export type { VehicleKind } from './vehicleSim'
+import type { VehicleKind } from './vehicleSim'
 
-const _p = new THREE.Vector3()
-
-function tiltOnGround(h: Horse, len: number, wid: number, dt: number) {
-  const f = mapHooks.floorAt
-  if (!f) { h.body.rotation.x *= 0.8; h.body.rotation.z *= 0.8; return }
-  const r = h.root
-  const yaw = r.rotation.y
-  const fx = Math.sin(yaw), fz = Math.cos(yaw)
-  const lx = Math.cos(yaw), lz = -Math.sin(yaw)
-  r.getWorldPosition(_p)
-  const y = _p.y + 1
-  const front = f(_p.x + fx * len / 2, y, _p.z + fz * len / 2)
-  const back = f(_p.x - fx * len / 2, y, _p.z - fz * len / 2)
-  const left = f(_p.x + lx * wid / 2, y, _p.z + lz * wid / 2)
-  const right = f(_p.x - lx * wid / 2, y, _p.z - lz * wid / 2)
-  const pitch = -Math.atan2(front - back, len)
-  const roll = Math.atan2(left - right, wid)
-  const k = Math.min(1, dt * 8)
-  h.body.rotation.x += (pitch - h.body.rotation.x) * k
-  h.body.rotation.z += (roll - h.body.rotation.z) * k
-}
-
-let shared: { body: THREE.MeshStandardMaterial; glass: THREE.MeshStandardMaterial } | null = null
-/** One vertex-coloured material for every vehicle's body and wheels, one for the glass */
+let shared: { body: THREE.MeshStandardMaterial; glass: THREE.MeshStandardMaterial; burnt: THREE.MeshStandardMaterial } | null = null
+/** One vertex-coloured material for every vehicle's body and wheels, one for the glass, one for wrecks */
 function materials() {
   shared ??= {
     body: new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.7, metalness: 0.05 }),
     glass: new THREE.MeshStandardMaterial({ color: 0x26333d, roughness: 0.2, metalness: 0.3, transparent: true, opacity: 0.55 }),
+    // the paint's colours darkened to soot
+    burnt: new THREE.MeshStandardMaterial({ vertexColors: true, flatShading: true, roughness: 0.95, metalness: 0.1, color: 0x2e2824 }),
   }
   return shared
 }
@@ -147,7 +128,7 @@ export function buildVehicle(kind: VehicleKind): Horse {
       kind, label: 'Jeep', speed: 26, accel: 9, brake: 14, turnSlow: 2.2, turnFast: 1.1, seatY: 0.42, straddle: false,
       animate: (h, speed, dt) => {
         if (speed > 0.05) spin(speed * dt, 0.42)
-        tiltOnGround(h, 2.4, 1.7, dt)
+        poseBody(h, 2.4, 1.7, dt)
       },
     }
   } else {
@@ -166,10 +147,22 @@ export function buildVehicle(kind: VehicleKind): Horse {
       kind, label: 'Quad', speed: 22, accel: 11, brake: 14, turnSlow: 3.0, turnFast: 1.6, seatY: 0.34, straddle: true,
       animate: (h, speed, dt) => {
         if (speed > 0.05) spin(speed * dt, 0.33)
-        tiltOnGround(h, 1.2, 1.04, dt)
+        poseBody(h, 1.2, 1.04, dt)
       },
     }
   }
+  /** a burnt-out wreck: soot instead of paint, the glass gone */
+  const wrecked = (on: boolean) => {
+    root.traverse((o) => {
+      const m = o as THREE.Mesh
+      if (!m.isMesh) return
+      if (m.material === M.glass) m.visible = !on
+      else if (m.material === M.body || m.material === M.burnt) m.material = on ? M.burnt : M.body
+    })
+  }
   // the mount's bits a horse has: none move here (legs/neck/tail are empty groups)
-  return { root, body, legs: [], neck: new THREE.Group(), tail: new THREE.Group(), reins: new THREE.Vector3(0, reinsY, 0.45), ride }
+  return {
+    root, body, legs: [], neck: new THREE.Group(), tail: new THREE.Group(), reins: new THREE.Vector3(0, reinsY, 0.45), ride,
+    veh: newVehicleState(kind), wrecked,
+  }
 }

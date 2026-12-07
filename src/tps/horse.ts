@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import type { VehicleState } from './vehicleSim'
 
 /**
  * The mount: a stylised low-poly horse built from boxes (no asset to load).
@@ -19,6 +20,10 @@ export interface Horse {
   reins: THREE.Vector3
   /** Not a horse: a vehicle (src/tps/vehicle.ts) with its own handling and look */
   ride?: RideProfile
+  /** A vehicle's hit points, air and wreck state (src/tps/vehicleSim.ts) */
+  veh?: VehicleState
+  /** A vehicle: blackened as a burnt-out wreck, or clean again */
+  wrecked?: (on: boolean) => void
 }
 
 /** How a vehicle drives (instead of the horse's MOUNT_* tuning) and how it animates */

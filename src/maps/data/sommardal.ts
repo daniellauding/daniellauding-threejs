@@ -249,6 +249,15 @@ function base(team: 'a' | 'b'): Piece[] {
   ]
 }
 
+// ---- jumps for the vehicles: kickers with open ground beyond (a jeep at speed flies ~25 m off one)
+// beside the road out of base A, towards Bruket from base B, a rock slab west of the station and one east of the village
+const jumps: Piece[] = [
+  { id: 'jump-a', type: 'ramp', at: [4, 60], size: [3.4, 6], height: 1.6, dir: 'n', surface: 'dirt' },
+  { id: 'jump-b', type: 'ramp', at: [20, -61], size: [3.4, 6], height: 1.6, dir: 'e', surface: 'dirt' },
+  { id: 'jump-station', type: 'ramp', at: [-24, 42], size: [3.4, 6], height: 1.6, dir: 'w', surface: 'rock' },
+  { id: 'jump-east', type: 'ramp', at: [65, 11], size: [3.4, 6], height: 1.6, dir: 'n', surface: 'rock' },
+]
+
 // ---- woods: deterministic clusters, kept off the roads, the river, the village and the rings
 let seed = 20261207
 const rnd = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
@@ -364,6 +373,7 @@ const map: MapDef = {
     ...knoll([36, 50], 41),
     ...base('a'),
     ...base('b'),
+    ...jumps,
     ...trees,
     ...scatter,
   ],

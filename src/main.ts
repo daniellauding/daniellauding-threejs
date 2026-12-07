@@ -25,6 +25,7 @@ import { Weapon } from './weapon'
 import { Arsenal } from './weapon/arsenal'
 import { damageables, onHit } from './weapon/damage'
 import { initTps, tpsApi } from './tps'
+import { vehicleHooks } from './tps/vehicleSim'
 import { multiplayerHost } from './net/enabled'
 import { MAPS, initMaps, switchMap, leaveMap, currentMap, onMapChange, mapCommand, mapDebug, loadMapDef } from './maps'
 import { readCustomMap } from './maps/custom'
@@ -236,6 +237,11 @@ weapon.arsenal = arsenal
 actionHooks.nextWeapon = () => arsenal.cycle(1)
 actionHooks.prevWeapon = () => arsenal.cycle(-1)
 weapon.react = (obj, dir, strength) => arsenal.physics.hit(obj, dir, strength)
+// Vehicles 2 (src/tps/vehicleSim.ts): their blasts and the hurt they do go through the arsenal
+vehicleHooks.explosion = (at, r) => arsenal.fx.explosion(at, r)
+vehicleHooks.shake = (k) => arsenal.shake(k)
+vehicleHooks.splash = (at, r, knock) => arsenal.physics.splash(at, r, knock)
+vehicleHooks.hurt = (amount, from) => arsenal.health.damage(amount, from)
 
 // --- Wire up modules (keydown order matters: keyboard → emote panel → chat → menu) ---
 // Touch: tapping the "Tap to pick up / drop" prompt does what G does

@@ -6,6 +6,7 @@ import { camera } from '../scene'
 import { cam, isAiming, isFpsMode } from '../input/keyboard'
 import type { Snapshot } from './protocol'
 import { mountState } from '../tps/state'
+import { vehicleWorld, vehicleTag } from '../tps/vehicleSim'
 
 /**
  * Adapter between the local player and the wire snapshot. It reads the game's
@@ -30,9 +31,11 @@ export function getSnapshot(r: LocalRefs): Snapshot {
   // the rifle is raised in first person, while aiming, or just after a shot (he faces the crosshair)
   const raised = holding && (isFpsMode() || !cam.thirdPerson || isAiming() || weapon.facesCamera())
   // on a horse (X-summoned or one standing in the arena): others draw a horse under him
-  const mount = mountState.phase === 'mounted' ? 'Horse' : interactionState.isRiding
+  // in a vehicle: its kind and how it is ('Jeep', 'Jeep smoke', 'Jeep fire'); just blown up: 'Jeep wreck'
+  const boom = vehicleWorld.boom.until > performance.now() ? vehicleWorld.boom.tag : ''
+  const mount = mountState.phase === 'mounted' ? (vehicleTag(vehicleWorld.driven) || 'Horse') : boom || (interactionState.isRiding
     ? interactionState.ridingItem?.config.name ?? ''
-    : interactionState.isSitting ? interactions.activeItem?.config.name ?? '' : ''
+    : interactionState.isSitting ? interactions.activeItem?.config.name ?? '' : '')
   const state = character.currentState
   return {
     p: [r2(player.position.x), r2(player.position.y), r2(player.position.z)],

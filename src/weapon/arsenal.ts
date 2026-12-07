@@ -496,11 +496,14 @@ export class Arsenal {
     this.snFx ??= new SniperFx(scene)
     const hit = this.aimRay(this.sniperSpread(), SNIPER_RANGE)
     const dir = this.ray.ray.direction
+    const scoped = !!this.scope?.on
     const m = this.muzzle('sn', _m)
+    // scoped in first person the (hidden) viewmodel is stretched out with the zoom, metres ahead:
+    // the round leaves from just under the eye (the server checks the origin is near him)
+    if (scoped && fp) m.copy(this.ray.ray.origin).addScaledVector(dir, 0.3).y -= 0.08
     if (hit) _e.copy(hit.point)
     else _e.copy(this.ray.ray.origin).addScaledVector(dir, SNIPER_RANGE)
     this.snFx.shot(m, _e)
-    const scoped = !!this.scope?.on
     // in the scope the muzzle is out of view: no flash in the eye, a little light only
     this.fx.muzzle(m, fp ? (scoped ? 0.01 : 0.11) : 0.75, fp ? 2 : 22)
     this.fx.puff(m, _o.set(0, 0.25, 0), 0.25, 0.7)

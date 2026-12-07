@@ -79,7 +79,8 @@ export class Pickups {
       model = holder
     }
     model.position.y = 0.7
-    model.traverse((o) => { o.castShadow = true })
+    // sniper pickups (up to five in sight on Sommardal) cast no shadow: two draw calls each, not three
+    model.traverse((o) => { o.castShadow = weapon !== 'sn' })
     root.add(model)
     this.scene.add(root)
     return { kind, weapon, amount, pos: root.position, root, model, respawn, away: 0 }

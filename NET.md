@@ -60,7 +60,7 @@ Snapshot: `p` feet position, `v` velocity, `y` body yaw, `pt` aim pitch, `a` ani
 
 ### Weapons 2 (additive, still v1)
 
-`PROTOCOL_FEATURES` (now 1) goes in `hello.f` and comes back in `welcome.f`. Old clients
+`PROTOCOL_FEATURES` (now 3, see "Votes" and "Maps" below) goes in `hello.f` and comes back in `welcome.f`. Old clients
 and servers ignore the new messages, so nothing breaks either way; a client only sends
 `fire`/`proj`/`boom` when the server said `f ≥ 1` (otherwise the other weapons are local only).
 
@@ -73,6 +73,50 @@ and servers ignore the new messages, so nothing breaks either way; a client only
   linearly; your own splash × 0.35. Dying from your own splash is a death without a frag.
 - Knockback stays client-side (movement is the client's): each client pushes itself away
   from a `boom` it sees.
+
+### Votes, host, admins (features 3, additive, still v1)
+
+| t | dir | fields | when |
+|---|---|---|---|
+| `mapreq` | C→S | `map` | `/map <id>`, Esc menu: alone or host/admin → at once (a `map` + `respawn`s), else a vote |
+| `vote` | C→S | `yes` | `/yes`, `/no`, the toast's buttons |
+| `admin` | C→S | `secret` | `/admin <secret>` (one try per 3 s; compared without early exit) |
+| `kick` | C→S | `name` | host/admin; the player gets `error` `kicked` and the client stops reconnecting |
+| `rotation` | C→S | `on` | host/admin |
+| `vote` | S→C | `phase` start/update/end, `id`, `by`, `map`, `ms`, `yes`, `no`, `voters`, `mine?`, `pass?` | a vote runs 20 s or until all voted; passes when yes > no |
+| `room` | S→C | `host`, `admins[]`, `rotation`, `left?` | after welcome and on every change |
+
+`PlayerInfo.host` / `.admin` flag them in `welcome` and `join`. Only clients with `f ≥ 3` get `vote`/`room`;
+older ones get the vote as a chat line and cannot vote. Secret: `npx wrangler secret put ARENA_ADMIN_SECRET`
+(locally `--var ARENA_ADMIN_SECRET:…`). An empty room resets to its first map and rotation setting.
+
+### Maps (features 2, additive, still v1)
+
+The room has a map (`src/maps`, MAPS.md "Multiplayer"); the server reads spawns, bounds, teams and how
+deep the underground goes from the same map files (`party/maps.ts`).
+
+| t | dir | fields | when |
+|---|---|---|---|
+| `welcome` | S→C | + `mode` (`ffa`/`teams`), `left` (ms until the map rotates; absent: it does not) | clients with `f ≥ 2` |
+| `map` | S→C | `map`, `mode`, `teams?: [id, 'a'\|'b'][]`, `left` | the room moved on; `respawn`s on the new map follow at once |
+| `round` | S→C | `phase: 'end'`, `ms`, `next`, `mode`, `score?: {a, b}` | a round ended: scoreboard for `ms`, no damage until the next map |
+| `score` | S→C | players + `team` on team maps | as before |
+
+`PlayerInfo.team` (`'a' | 'b'`) is set on team maps. Clients with `f < 2` get a `sys` line instead of
+`map`/`round`. After a map change (and a join onto a map) the server keeps a player at the spawn it
+gave until a snapshot arrives within 3 m of it (≤ 8 s): the client loads the map first and sends no
+snapshots meanwhile. On team maps nobody hurts their own team; during the end of a round nobody gets hurt.
+
+**Rotation** is off unless the Worker has these vars (`wrangler.jsonc` `vars`, or `--var` on `wrangler dev`):
+
+| var | default | |
+|---|---|---|
+| `MAP_ROTATION` | (playground only) | map ids in turn, e.g. `arena1,outpost` |
+| `MAP_ROUND_S` | 600 | round length |
+| `MAP_ROUND_FRAGS` | off | end the round when a player (a team, on team maps) reaches this many |
+| `MAP_END_S` | 10 | end-of-round scoreboard |
+
+`GET /parties/main/arena` now also returns `map`, `mode`, `rotation` and `left`.
 
 ## Rules and rates
 
@@ -131,6 +175,10 @@ open "http://localhost:4797/?mp=1"     # ?mp=1 without VITE_PARTY_HOST → <this
 From a phone on the same network or Tailscale, open `http://<mac-ip>:4797/?mp=1`: the
 client then looks for the server on `<mac-ip>:8787`. `?party=<host:port>` picks another
 server (local network addresses and `*.workers.dev` only).
+
+Map rotation locally: `npx wrangler dev --port 8833 --var MAP_ROTATION:arena1,outpost --var MAP_ROUND_S:90 --var MAP_END_S:4`,
+then `PARTY_ROT=localhost:8833 node scripts/maps-mp-qa.mjs` (add `PARTY_VOTE=<a wrangler dev with
+--var ARENA_ADMIN_SECRET:qa-secret>` for the votes, host, admin and kick checks).
 
 Tests: `node scripts/arena-test.mjs` (rules, no browser; with `PARTY=localhost:8787` it
 also drives the real server on `wrangler dev`: CORS, origin check, join, chat, a frag,

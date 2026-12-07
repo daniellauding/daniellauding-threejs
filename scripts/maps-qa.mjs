@@ -268,8 +268,13 @@ if (process.env.PARTY) {
   await mp.waitForTimeout(800)
   await mp.keyboard.press('Enter'); await mp.keyboard.type('/map arena1'); await mp.keyboard.press('Enter')
   await mp.waitForTimeout(800)
+  // servers with map requests (features ≥ 3): alone in the room, /map switches the room's map at once
+  // (maps-mp-qa covers votes); older servers refuse it
+  const votes = await mp.evaluate(() => (window.__net.features ?? 0) >= 3)
+  if (votes) await mp.waitForFunction(() => window.__game.maps.currentMap() === 'arena1', null, { timeout: 60000 }).catch(() => {})
   const r = await mp.evaluate(() => ({ map: window.__game.maps.currentMap(), said: [...document.querySelectorAll('#chat-log .chat-msg')].map((m) => m.textContent).filter((t) => /map/i.test(t)) }))
-  check('multiplayer: on the server\'s map (playground), /map is refused', r.map === 'playground' && r.said.some((t) => /server picks/i.test(t)), r)
+  if (votes) check('multiplayer: alone in the room, /map switches the room\'s map (server-side)', r.map === 'arena1' && r.said.some((t) => /switched the map/i.test(t)), r)
+  else check('multiplayer: on the server\'s map (playground), /map is refused', r.map === 'playground' && r.said.some((t) => /server picks/i.test(t)), r)
   await mp.close()
 }
 

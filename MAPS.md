@@ -6,8 +6,8 @@ The playground stays the default and is untouched until you switch.
 | Map | id | What it is |
 |---|---|---|
 | Playground | `playground` | The open sandbox: props, shooting range, horses, environments (Esc menu) |
-| Arena 1 | `arena1` | Compact mirrored 2-team arena, 40 × 40 m, for 1v1 / 2v2 (small FFA works) |
-| Outpost | `outpost` | Outdoor sample, 48 × 48 m: road, compound, lookout tower, vehicles, cistern, trees |
+| Arena 1 | `arena1` | Compact mirrored 2-team arena, 40 × 40 m, for 1v1 / 2v2: a team map, with an underground passage |
+| Outpost | `outpost` | Outdoor sample, 48 × 48 m: road, compound, lookout tower, vehicles, cistern, trees; free for all |
 
 ## Switching
 
@@ -15,10 +15,91 @@ The playground stays the default and is untouched until you switch.
 - Esc menu: the Maps group (the current one is marked).
 - URL: `?map=arena1` starts there (offline).
 - Picking an environment (Beach, Forest…) in the menu goes back to the playground first: environments are the playground's skins.
-- Multiplayer: the room's map comes from the server. `welcome` carries `map` (default `playground`;
-  older servers leave it out, which means the same). `/map` is refused while connected. The server only
-  carries the field for now (`Arena.map` in `party/arena.ts`); rotating maps later also needs per-map
-  spawn points on the server (see "Rough edges").
+- Multiplayer: the room's map comes from the server (see "Multiplayer" below). `/map` and the Esc menu
+  ask the server: alone in the room (or as host/admin) it switches at once, otherwise it starts a vote.
+
+## Multiplayer
+
+The arena server reads the same map files (`party/maps.ts` imports `src/maps/data/*` and
+`src/maps/shared.ts`, no three.js), so its spawns, bounds and teams can never drift from what the client builds.
+
+- **The room's map.** `welcome.map` says which map the room is on; clients load it before they spawn
+  (the server holds their position at the spawn until they arrive). Default: the playground, as before.
+- **Rotation** (opt-in, Worker vars; NET.md): `MAP_ROTATION=arena1,outpost` runs the maps in turn. A round
+  lasts `MAP_ROUND_S` (600) or until `MAP_ROUND_FRAGS` (off); then the scoreboard stays up `MAP_END_S` (10 s,
+  nobody gets hurt), everyone's frags go into the top list, the room moves to the next map (`map` message),
+  frags start at 0 and everyone respawns on the new map.
+- **Spawns and bounds** per map: respawns use the map's spawns (the team's own on team maps, farthest from
+  the other team); positions are kept in the map's square and down to its underground floor.
+- **Teams.** A map is `mode: 'teams'` or `'ffa'` (default: teams when it has both `a` and `b` spawns).
+  On team maps players are put on the smaller team when they join, and spread over both by frags when
+  the map changes; nobody hurts their own team (your own splash still does). Players are drawn in their
+  team's colour (Orange = `teamA`, Blue = `teamB`), name tags too; the corner and the scoreboard show
+  the teams' totals. Free-for-all maps go back to everyone's own look.
+- **Pickups** are the map's (client-side, as on the playground).
+- **Switching maps by hand** (servers with features ≥ 3): `/map <id>` or the Esc menu's Maps.
+  Alone in the room it switches at once. With others it starts a 20 s vote ("Ben wants Arena 1 · /yes or
+  /no", also Yes/No in a small toast): it passes on a simple majority of those who voted (the caller counts
+  as yes, not voting does not count, it ends early once everyone voted); the result goes in the chat. One
+  vote at a time; a player may start one per 60 s.
+- **Host and admins.** The first one into an empty room hosts it (a crown on the name tag, in the corner
+  and on the scoreboard); when the host leaves, the oldest player left hosts. `/admin <secret>` makes you
+  an admin when it matches the Worker secret `ARENA_ADMIN_SECRET` (unset: only the host has the powers).
+  Host and admins: `/map <id>` at once (no vote), `/kick <name>`, `/rotation on|off` (on with no
+  `MAP_ROTATION`: every map in turn). All checked on the server.
+- **An empty room** goes back to its first map and its rotation setting.
+
+## Bots on maps
+
+Offline only (`/bot add`, `/bots N`, B). On a map the bots play the map:
+
+- they spawn on its spawns (their team's on team maps: the first bot is on the other team, then yours, …)
+  and wear the team colour; nobody hurts their own side;
+- they walk a navigation graph built from the map's own collision boxes (`src/bots/nav.ts`, ≈ 50 ms
+  once per map): a 1 m grid of standing spots (floors, box tops, stairs, ramps, the underground floor),
+  joined where a body can walk between them under the player's rules (step ≤ 0.4 m, nothing taller in
+  the way, 1.75 m headroom), plus ladders (both ways), jump pads (along their arc) and drops; A* over it.
+  Spots on traps, in kill volumes and deep water are left out, and only spots reachable from the spawns
+  and back are used, so they never wander into a dead end;
+- they wander by callout zone (every named place gets visits), go for health when hurt and for the
+  machinegun, see you (and each other) only with nothing solid in between, strafe and shoot as before (easy);
+- stuck (no headway for a second) → a new path; three times → back onto the nearest spot (counted in
+  `bots.stats.unsticks`, which the QA expects to stay 0).
+
+On the playground they behave exactly as before.
+
+## Below ground (format v2)
+
+`underground` digs rooms into the map: rectangles at `depth` (default 3.2 m) below the ground. Rooms that
+touch join into one space (walls only round the outside, a floor slab under all of it). A room is roofed
+(the ground stays over it: a passage, a cellar) unless it is `open`: then the ground has a hole (a stair
+well, a pit). Stairs and ramps in open rooms go down with `y: -depth`.
+
+```ts
+underground: {
+  depth: 3.2,
+  rooms: [
+    { id: 'well-b', rect: [6, -10, 10, -6], open: true },   // a hole in the ground, stairs inside
+    { id: 'underpass', rect: [6.5, -6, 9.5, 6] },            // roofed passage
+    { id: 'well-a', rect: [6, 6, 10, 10], open: true },
+  ],
+  lights: [{ at: [8, -2.5] }, { at: [8, 2.5] }],           // ≤ 4 real point lights
+  // surface (floor), wall (colour), shade (0…1, default 0.55)
+},
+```
+
+- Everything below ground is drawn darker (`shade`), the ceilings cast the sun's shadow, lamps are real
+  point lights (no shadows). Arena 1: ≈ 82 vs 143 mean brightness in the QA's view.
+- Open rooms must sit on the 2 m grid (the ground and the tiles are cut by whole cells); `validateMap` says so.
+- Collision is plain map boxes (floor slab, walls, ceiling), so the camera's spring arm, the aim ray,
+  mantling and grenades just work. The places that assumed "the floor is y = 0" ask `mapHooks.floorAt`
+  (the loop's ground, the camera's floor clamp, the aim plane, grenades, rockets, scorch marks, the
+  grenade arc, bots); with no underground it is null and nothing changes.
+- The playground's hidden ground plane no longer catches shots while a map is loaded (the map's own
+  floor does, holes included).
+- Arena 1: a stair well in each field (x 6…10, open from the base side, railings round the rest), a
+  roofed passage under the east ramp between them, two lamps and a health pack halfway.
+- Multiplayer: the server lets players down to the map's lowest floor (`yMin` in `party/maps.ts`).
 
 ## How it fits in
 
@@ -29,9 +110,13 @@ src/maps/
   kit.ts        every piece: its triangles, its collision boxes, its volumes (pads, traps, ladders)
   build.ts      MapDef → one merged mesh per material + plain lists for the runtime
   runtime.ts    load/unload, per-frame physics (boxes, water, pads, ladders, traps, bounds)
-  hooks.ts      the three hooks the game reads (loop step, shot hit list, server map)
+  hooks.ts      the hooks the game reads (loop step, shot hit list, server map, floorAt, active map)
   index.ts      registry, /map, menu, ?map= (the kit loads on first use)
+  shared.ts     no three.js: anchor, mode, world spawns/bounds, the underground's floorAt (server too)
+  underground.ts  v2: rooms below ground → floor, walls, ceilings, lamps; holes; darker below
   data/         arena1.ts, outpost.ts, mirror.ts (north ↔ south mirroring for 2-team maps)
+party/maps.ts   the server's view of the maps (spawns, bounds, mode, lowest floor)
+src/bots/nav.ts the bots' navigation graph on a map
 ```
 
 - A map sits at a fixed spot in the world (`MAP_ANCHOR`, 62 m south of the playground's middle) so it
@@ -50,9 +135,11 @@ src/maps/
 - Draw calls: one mesh per material (≈ 6–8) plus water and fire. Arena 1 measures 55–78 draw calls in
   play (budget 150), ≈ 16k triangles of map; Outpost ≈ 49 calls, ≈ 12k triangles. The playground is 53.
 
-## The format (v1)
+## The format (v1, v2)
 
-Plain data: a TS object (`satisfies MapDef`) or JSON with the same shape.
+Plain data: a TS object (`satisfies MapDef`) or JSON with the same shape. **v2** only adds two optional
+fields, `mode` (`'ffa' | 'teams'`) and `underground` (above); a map that uses them says `version: 2`,
+every v1 map stays valid as it is (`MAP_VERSION` is still 1, `MAP_VERSION_LATEST` is 2).
 
 **Coordinates.** Metres. Seen from above with **north up**: `x` grows east, `z` grows south, `y` is up.
 `[0, 0]` is the middle of the map. Angles are **degrees, clockwise from north** (0 faces north, 90 east).
@@ -182,7 +269,12 @@ and add a line to `MAPS` in `src/maps/index.ts`.
 ## QA
 
 `npm run dev`, then `node scripts/maps-qa.mjs` (env `SCENE_URL`, `OUT`; `PARTY=localhost:8787` adds a
-multiplayer check). It loads each map (Arena 1 through the chat command), checks spawn, walking, a wall,
+multiplayer check). `node scripts/maps-mp-qa.mjs` covers the underground (walk down, through, up; floor,
+camera, aim, shots and grenades below ground; darker), bots on Arena 1 and Outpost (60 s of game time each,
+stepped at 30 Hz: never stuck, inside the map, pads/ladders/pickups, team sides, team-aware fighting) and,
+with `PARTY_ROT=<wrangler dev with MAP_ROTATION=arena1,outpost MAP_ROUND_S=90 MAP_END_S=4>`, two clients:
+same map, opposite teams, team colours, spawns inside the map, a hit underground, the end-of-round
+scoreboard and the move to the next map for both. Screenshots go to `qa/maps-mp/`. It loads each map (Arena 1 through the chat command), checks spawn, walking, a wall,
 a window, stairs, the ramp, the ladder, the jump pad, water (slower, not trapping; swimming and climbing
 out in Outpost), spikes → respawn, fire, pickups on raised floors, the truck, draw calls (< 150), the
 Esc menu, and that the playground comes back exactly as it was. Screenshots go to `qa/maps/`
@@ -190,12 +282,13 @@ Esc menu, and that the playground comes back exactly as it was. Screenshots go t
 
 ## Rough edges
 
-- Server: spawns and the world bound are still the playground's. Before the server picks another map
-  it needs that map's spawn points (export them from the map data) and should send `map` before spawning.
-- Traps do nothing to health in multiplayer (the server owns hp); they send you to a spawn.
-- Offline bots stay on the playground (they know nothing of map boxes).
-- No real underground yet: the floor is y = 0 everywhere and "below" is built as an underpass. Digging
-  down needs a per-map floor height in the loop (and in grenades, aim and pickups, which assume y = 0).
+- Traps do nothing to health in multiplayer (the server owns hp); they send you to a spawn (your team's).
+- Pickups are client-side in multiplayer: everyone sees their own (the server does not track them).
+- Clients from before maps (features < 2) are not moved when the room rotates: they get a line in the
+  chat and their positions are kept in the new map's square. Rotation is off unless the Worker has `MAP_ROTATION`.
+- Bots: offline only; they pick up health and the machinegun (not rockets or grenades: they cannot fire
+  them); they ride pads and ladders on rails (no physics there); one depth for the whole underground.
+- The underground has one depth per map; no rooms under rooms.
 - Ladders are a simple volume (no climbing animation: he walks in place).
 - Explosive barrels are only a look.
 

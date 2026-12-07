@@ -113,9 +113,20 @@ export type Piece = PieceBase & (
   /** Climb by walking into it; up toward the side it faces (`dir`) */
   | { type: 'ladder'; height: number; dir?: Dir }
   | { type: 'lamp'; height?: number }
+  /**
+   * A bought-in low-poly model (src/maps/assets/catalog.ts: CC0 Kenney / Quaternius).
+   * `fallback` is a kit piece without `at` (it takes this piece's at/y/rot/dir): its
+   * collision is used either way, so gameplay is the same whether or not the model
+   * downloads, and it is what you see if the model fails to load. Without a fallback
+   * the collision is the model's box (`collide: 'none'` for none).
+   */
+  | { type: 'model'; model: string; scale?: number; dir?: Dir; collide?: 'box' | 'none'; fallback?: FallbackPiece }
 )
 
 export type PieceType = Piece['type']
+
+/** A kit piece used under a model: everything but its position (taken from the model piece) */
+export type FallbackPiece = Piece extends infer P ? P extends { type: 'model' } ? never : Omit<P, 'at'> & { at?: XZ } : never
 
 export interface PickupSpot {
   kind: 'weapon' | 'ammo' | 'health'

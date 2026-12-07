@@ -2,6 +2,8 @@ import * as THREE from 'three'
 import { mergeVertices } from 'three/addons/utils/BufferGeometryUtils.js'
 import type { Piece, Dir, Surface, PaletteKey, XYZ } from './format'
 import { SURFACES, UV_SCALE, resolveColor, type MatKey } from './palette'
+import { MODELS } from './assets/catalog'
+import { getModel, placementScale, type ModelPlacement } from './assets/models'
 
 /**
  * The modular low-poly kit, built in code. Each piece adds triangles to shared
@@ -135,6 +137,24 @@ export class Kit {
   box(mat: MatKey, color: THREE.Color, w: number, h: number, d: number, cx: number, cy: number, cz: number, collide = true, opts: { jitter?: number; floor?: boolean } = {}) {
     this.add(mat, new THREE.BoxGeometry(w, h, d), color, new THREE.Matrix4().makeTranslation(cx, cy, cz), opts)
     if (collide) this.collide(cx - w / 2, cy - h / 2, cz - d / 2, cx + w / 2, cy + h / 2, cz + d / 2)
+  }
+
+  /** Bought-in models placed so far (src/maps/assets): become InstancedMeshes in build.ts */
+  readonly models: ModelPlacement[] = []
+
+  /** How many geometries each bucket holds now (see dropSince) */
+  mark() {
+    return new Map([...this.geos].map(([key, list]) => [key, list.length]))
+  }
+
+  /** Throw away the triangles added since `mark()`, keep their collision and volumes */
+  dropSince(m: Map<string, number>) {
+    for (const [key, list] of this.geos) for (const g of list.splice(m.get(key) ?? 0)) g.dispose()
+  }
+
+  /** The current piece transform (piece space → world) */
+  current() {
+    return this.cur.clone()
   }
 
   /** A point in piece space → world */
@@ -603,7 +623,42 @@ export function buildPiece(k: Kit, p: Piece, toMapWorld: (x: number, y: number, 
       k.collide(-0.08, 0, -0.08, 0.08, h, 0.08)
       break
     }
+    case 'model': {
+      const spec = MODELS[p.model]
+      const data = spec ? getModel(p.model) : undefined
+      const fb = p.fallback
+      if (fb) {
+        // the fallback always builds: its collision, volumes and seeded randomness are the
+        // gameplay, whether or not the model loaded; its triangles go when the model is there
+        const m = k.mark()
+        const dir = p.dir && !('dir' in fb && fb.dir) ? { dir: p.dir } : {}
+        buildPiece(k, { ...fb, at: p.at, y: p.y, rot: p.rot, id: p.id, ...dir } as Piece, toMapWorld)
+        if (data) k.dropSince(m)
+        k.begin(p.at[0], y, p.at[1], p.rot ?? dirDeg ?? 0)
+      }
+      if (!spec || !data) break
+      const s = placementScale(spec, data, fb, p.scale ?? 1)
+      const local = new THREE.Matrix4().compose(
+        _v.set(0, -(spec.sink ?? 0) * data.size.y * s.y, 0),
+        new THREE.Quaternion().setFromAxisAngle(_n.set(0, 1, 0), (-((spec.yaw ?? 0) + (spec.spin ? spinOf(p.at) : 0)) * Math.PI) / 180),
+        s,
+      )
+      k.models.push({ model: p.model, matrix: k.current().multiply(local), main: p.color ?? spec.main?.(fb) ?? null })
+      if (!fb && p.collide !== 'none') {
+        const half = data.size
+        const b = new THREE.Box3()
+        for (const x of [-half.x / 2, half.x / 2]) for (const yy of [0, half.y]) for (const z of [-half.z / 2, half.z / 2]) b.expandByPoint(_a.set(x, yy, z).applyMatrix4(local))
+        k.collide(b.min.x, Math.max(0, b.min.y), b.min.z, b.max.x, b.max.y, b.max.z)
+      }
+      break
+    }
   }
+}
+
+/** A stable angle (degrees) from a position, for models that should not all face one way */
+function spinOf(at: [number, number]) {
+  const h = Math.sin(at[0] * 12.9898 + at[1] * 78.233) * 43758.5453
+  return (h - Math.floor(h)) * 360
 }
 
 /** Velocity that throws you from `a` to land at `b` (a lob that clears ~2.5 m over the higher end) */

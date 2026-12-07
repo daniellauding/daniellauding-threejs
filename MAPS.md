@@ -132,8 +132,10 @@ src/bots/nav.ts the bots' navigation graph on a map
   stairs going down, slide along walls, stop under ceilings. Ramps are invisible 12 cm steps under the slope.
 - Shots: the merged meshes (not leaves, water or flames) join the weapons' hit list, so walls stop
   bullets and windows let them through.
-- Draw calls: one mesh per material (≈ 6–8) plus water and fire. Arena 1 measures 55–78 draw calls in
-  play (budget 150), ≈ 16k triangles of map; Outpost ≈ 49 calls, ≈ 12k triangles. The playground is 53.
+- Draw calls: one mesh per material (≈ 6–8) plus water and fire, plus one InstancedMesh per CC0 model
+  and colour set. Arena 1 measures 57–83 draw calls in play (budget 150), ≈ 33k triangles of map
+  (16k before the models); Outpost ≈ 66 calls, ≈ 54k triangles (49 and 12k before). The playground is 53.
+  Models download once: Arena 1 37 kB, Outpost 127 kB.
 
 ## The format (v1, v2)
 
@@ -201,6 +203,7 @@ Every piece: `type`, `at: [x, z]` (middle of its footprint), optional `y` (base 
 | `trap` | `kind spikes/fire`, `size [2, 2]`, `cycle [on, off]` | no | spikes kill; fire burns 120 hp/s while on |
 | `ladder` | `height`, `dir` (climb toward) | no | put it on the face of what it climbs; push toward it to climb, back to go down |
 | `lamp` | `height 3.2` | post | glowing head, no real light |
+| `model` | `model` (id in `src/maps/assets/catalog.ts`), `scale`, `fallback` (a kit piece without `at`), `collide box/none` | the fallback's, else the model's box | a CC0 model; see "CC0 kits" below |
 
 ### Behaviour worth knowing
 
@@ -293,6 +296,28 @@ Esc menu, and that the playground comes back exactly as it was. Screenshots go t
 - Explosive barrels are only a look.
 
 ## CC0 kits and generated models
+
+**In use** (all CC0; sources and licences in `public/models/kit/LICENSES.md`, ≈ 150 kB for all 14):
+Kenney *Car Kit* (`suv`, `delivery`), Quaternius *Ultimate Nature* (`pine`, `pine-b`, `tree-round`,
+`tree-dead`, `rock-moss`, `rock-b`, `bush`, `bush-berries`, `log`) and *Toon Shooter Game Kit*
+(`barrel`, `sandbags`, `sandbags-short`).
+
+- A map uses one with a `model` piece. In map data, wrap the kit piece it stands in for:
+  `withModel('pine', { type: 'tree', at: [3, 4], height: 6 })` (from `src/maps/assets/catalog.ts`).
+  The kit piece becomes the `fallback`: its collision, volumes and seeded randomness are always
+  built, so gameplay and sightlines are the same with or without the model; only its triangles are
+  dropped when the model is there. If a model does not load (or `?models=0`), the kit piece shows.
+- The catalog says per model: scale (fixed, or fitted to the fallback: tree height, rock size,
+  sandbag length, block size), which way it faces, which materials are foliage (shots pass, as with
+  the kit's leaves), and recolour rules onto the map palette (by material name, or by
+  hue/saturation/lightness for Kenney's colour-atlas cars). `color` on the piece recolours the
+  model's main part (a jeep's body).
+- Loading: `runtime.load` waits for the map's models first (cached per URL, at most 8 s, then the
+  fallback). Each model and colour set is one `InstancedMesh` (solid and foliage apart), flat-shaded
+  vertex colours, shadows on.
+- Adding one: download it, add it to `SOURCES` in `src/maps/assets/convert.mjs` and run it (the
+  header says how), add an entry to `MODELS`, and a row to `LICENSES.md`. CC0 only.
+
 
 The procedural kit is enough for blocking out and reads well at this style. Where bought-in art would
 clearly be better:

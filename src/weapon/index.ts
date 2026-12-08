@@ -36,6 +36,8 @@ const RANGE = 120
 const P_MUZZLE = new THREE.Vector3(-0.5, 0.02, 0)
 const P_GRIP = new THREE.Vector3(0.24, -0.08, 0)
 const P_FORE = new THREE.Vector3(-0.1, -0.02, 0)
+/** Third person, reloading: the left hand at the magazine, under the receiver */
+const RELOAD_HAND = new THREE.Vector3(0.05, -0.12, 0)
 const P_BUTT = new THREE.Vector3(0.5, -0.01, 0)
 // Wrist (hand bone) relative to where the palm closes: behind/above the grip on its
 // right side, under the forend on its left side
@@ -68,6 +70,7 @@ const _n = new THREE.Vector3()
 const _m = new THREE.Matrix4()
 const _m2 = new THREE.Matrix4()
 const _qLow = new THREE.Quaternion()
+const _qRoll = new THREE.Quaternion()
 const _qHigh = new THREE.Quaternion()
 const _q = new THREE.Quaternion()
 const _s = new THREE.Vector3()
@@ -146,6 +149,8 @@ export class Weapon {
   readonly mag = MAG
   reloading = false
   private reloadT = 0
+  /** Third person, 0..1..0 through a reload (set by the arsenal for every weapon): lowered, tilted, left hand at the magazine */
+  reloadPose = 0
   private cooldown = 0
   private sinceShot = 99
   private raise = 0
@@ -179,6 +184,8 @@ export class Weapon {
   get sinceLastShot() { return this.sinceShot }
   /** How far the rifle is raised to the shoulder, 0..1 */
   get raiseAmount() { return this.raise }
+  /** 0..1 through the railgun's own reload (0: not reloading) */
+  get railReload() { return this.reloading ? Math.min(1, this.reloadT / RELOAD) : 0 }
   /** Aiming down sights with the rifle in hand */
   get aiming() { return this.holding && isAiming() }
   // HUD
@@ -274,6 +281,8 @@ export class Weapon {
     if (this.reloading || this.cooldown > 0) return false
     if (this.ammo <= 0) { this.reload(); return false }
     this.ammo--
+    // the last round: the magazine goes in by itself
+    if (this.ammo === 0) queueMicrotask(() => this.reload())
     this.cooldown = COOLDOWN
     this.beginShot()
     this.arsenal?.shake(0.6)
@@ -424,6 +433,8 @@ export class Weapon {
       return
     }
 
+    // sprinting puts the reload off (R or the next shot starts it again)
+    if (this.reloading && (this.deps.player as { isSprinting?: boolean }).isSprinting) this.reloading = false
     if (this.reloading) {
       this.reloadT += dt
       if (this.reloadT >= RELOAD) { this.reloading = false; this.ammo = MAG }
@@ -481,8 +492,11 @@ export class Weapon {
     const lp = -0.42 - 0.38 * sp
     _f.set(Math.sin(ly) * Math.cos(lp), Math.sin(lp), Math.cos(ly) * Math.cos(lp))
     rifleQuat(_f, _qLow)
-    const k = smooth(THREE.MathUtils.clamp(this.raise, 0, 1))
+    // reloading: down from the shoulder, rolled onto its side so the magazine faces the left hand
+    const rk = this.reloadPose
+    const k = smooth(THREE.MathUtils.clamp(this.raise, 0, 1)) * (1 - rk)
     _q.slerpQuaternions(_qLow, _qHigh, k)
+    if (rk > 0) _q.multiply(_qRoll.setFromAxisAngle(_x.set(1, 0, 0), 0.75 * rk))
 
     // Raised: butt in the shoulder pocket. Low: grip at the right hip.
     _a.copy(_sh).addScaledVector(_left, 0.07).addScaledVector(_fwd, 0.05).addScaledVector(UP, -0.05)
@@ -494,13 +508,14 @@ export class Weapon {
     center.addScaledVector(_b.set(1, 0, 0).applyQuaternion(_q), 0.07 * this.kick)
     // a short weapon (pistol, knife) is held out in front instead of in the shoulder
     if (this.holdForward) center.addScaledVector(_b.set(-1, 0, 0).applyQuaternion(_q), this.holdForward * k)
-    const foreX = this.foreAt ?? THREE.MathUtils.lerp(-0.03, P_FORE.x, k)
+    const foreX = THREE.MathUtils.lerp(this.foreAt ?? THREE.MathUtils.lerp(-0.03, P_FORE.x, k), RELOAD_HAND.x, rk)
+    const foreY = THREE.MathUtils.lerp(P_FORE.y, RELOAD_HAND.y, rk)
     // Some poses (the hold clip twists the torso) put the left shoulder out of
     // reach of the forend: slide the rifle towards it until the hand can get there
     if (b.LeftForeArm && b.LeftHand) {
       const len = b.LeftArm.getWorldPosition(_a).distanceTo(b.LeftForeArm.getWorldPosition(_b)) +
         _b.distanceTo(b.LeftHand.getWorldPosition(_x))
-      _target.copy(P_FORE).setX(foreX).add(W_LEFT).applyQuaternion(_q).add(center)
+      _target.copy(P_FORE).setX(foreX).setY(foreY).add(W_LEFT).applyQuaternion(_q).add(center)
       const over = _a.distanceTo(_target) - len * 0.92
       if (over > 0) center.addScaledVector(_a.sub(_target).normalize(), Math.min(over, THREE.MathUtils.lerp(0.25, 0.08, k))) // shouldered: the butt stays in the pocket
     }
@@ -514,7 +529,7 @@ export class Weapon {
     }
     if (b.LeftForeArm && b.LeftHand) {
       // low ready: the hand sits nearer the magazine, raised: out on the forend
-      _target.copy(P_FORE).setX(foreX).add(W_LEFT).applyQuaternion(_q).add(center)
+      _target.copy(P_FORE).setX(foreX).setY(foreY).add(W_LEFT).applyQuaternion(_q).add(center)
       reachWithClavicle(b.LeftShoulder, b.LeftArm, b.LeftForeArm, b.LeftHand, _target)
       b.LeftArm.getWorldPosition(_pole)
       _pole.addScaledVector(_left, 0.5).addScaledVector(UP, -0.6)

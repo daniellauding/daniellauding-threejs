@@ -66,7 +66,7 @@ export const SPLASH: Record<'rl' | 'gr', { radius: number; damage: number; reach
 }
 /** Your own splash hurts you this much */
 export const SELF_SPLASH = 0.35
-export type KillWeapon = 'rail' | 'mg' | 'rl' | 'gr' | 'sn' | 'pi' | 'kn' | 'fall'
+export type KillWeapon = 'rail' | 'mg' | 'rl' | 'gr' | 'sn' | 'pi' | 'kn' | 'fi' | 'fall'
 /** Pistol (features 4; client: src/weapon/defs.ts) */
 export const PI_DAMAGE = 20
 export const PI_RANGE = 60
@@ -78,6 +78,10 @@ export const KN_DAMAGE = 50
 export const KN_BACK_DAMAGE = 200
 export const KN_RANGE = 2.1
 export const KN_COOLDOWN_MS = 500
+/** Fists (features 4): a punch, always to hand */
+export const FI_DAMAGE = 25
+export const FI_RANGE = 1.7
+export const FI_COOLDOWN_MS = 450
 /** Sniper rifle (features 4; client: src/weapon/defs.ts): body / head damage, range, bolt, magazine */
 export const SN_DAMAGE = 80
 export const SN_HEAD_DAMAGE = 150
@@ -104,8 +108,8 @@ export const SPAWNS: ReadonlyArray<readonly [number, number, number]> = [
 ]
 
 export type V3 = [number, number, number]
-/** Hitscan and melee weapons that go as `fire` (mg: features 1; sn, pi, kn: features 4) */
-export type FireWeapon = 'mg' | 'sn' | 'pi' | 'kn'
+/** Hitscan and melee weapons that go as `fire` (mg: features 1; sn, pi, kn, fi: features 4) */
+export type FireWeapon = 'mg' | 'sn' | 'pi' | 'kn' | 'fi'
 
 /** A player's state as it goes on the wire (compact keys) */
 export interface Snapshot {
@@ -282,7 +286,7 @@ export function parseClientMsg(raw: string): ClientMsg | null {
     case 'ping':
       return { t: 'ping', c: num(o.c, 0, 1e15), rtt: o.rtt === undefined ? undefined : num(o.rtt, 0, 1e5) }
     case 'fire':
-      if (o.w !== 'mg' && o.w !== 'sn' && o.w !== 'pi' && o.w !== 'kn') return null
+      if (o.w !== 'mg' && o.w !== 'sn' && o.w !== 'pi' && o.w !== 'kn' && o.w !== 'fi') return null
       return {
         t: 'fire', w: o.w, o: v3(o.o, 1000), e: v3(o.e, 1000),
         hit: typeof o.hit === 'string' ? o.hit.slice(0, 64) : undefined,

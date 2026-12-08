@@ -2,7 +2,7 @@
 // no server, no browser.   node scripts/arena-sniper-test.mjs   (Node 22.18+: runs the .ts directly)
 import { Arena } from '../party/arena.ts'
 import {
-  PROTOCOL_VERSION, PROTOCOL_FEATURES, FEATURE_SNIPER, SN_COOLDOWN_MS, SN_RANGE, PI_COOLDOWN_MS, PI_MAG, KN_COOLDOWN_MS, parseClientMsg,
+  PROTOCOL_VERSION, PROTOCOL_FEATURES, FEATURE_SNIPER, SN_COOLDOWN_MS, SN_RANGE, PI_COOLDOWN_MS, PI_MAG, KN_COOLDOWN_MS, FI_COOLDOWN_MS, parseClientMsg,
 } from '../src/net/protocol.ts'
 
 let fails = 0
@@ -107,6 +107,27 @@ check('parse: fall hp is clamped to 0..100', parseClientMsg(JSON.stringify({ t: 
   s.place('a', [0, 0, 8]); s.place('b', [0, 0, 0])
   s.msg('a', { t: 'fire', w: 'kn', o: [0, 1.2, 8], e: [0, 1.1, 0], hit: 'b' })
   check('knife: not from 8 m away', s.hp('b') === 100)
+}
+
+// ---- fists: 25 a punch, never a backstab, a short reach, their own cooldown
+{
+  const s = setup()
+  s.join('a', 'Alice'); s.join('b', 'Bob')
+  s.place('a', [0, 0, -1.2]); s.place('b', [0, 0, 0], { y: 0 })
+  s.msg('a', { t: 'fire', w: 'fi', o: [0, 1.2, -1.2], e: [0, 1.1, 0], hit: 'b', back: true })
+  check('fists: 25 a punch, from behind too (no backstab)', s.hp('b') === 75, s.hp('b'))
+  s.msg('a', { t: 'fire', w: 'fi', o: [0, 1.2, -1.2], e: [0, 1.1, 0], hit: 'b' })
+  check('fists: not again inside the cooldown', s.hp('b') === 75, s.hp('b'))
+  s.advance(FI_COOLDOWN_MS)
+  for (let i = 0; i < 3; i++) { s.msg('a', { t: 'fire', w: 'fi', o: [0, 1.2, -1.2], e: [0, 1.1, 0], hit: 'b' }); s.advance(FI_COOLDOWN_MS) }
+  check('fists: four punches are a frag ("fi")', s.hp('b') === 0 && s.of('kill').some((k) => k.weapon === 'fi'), s.of('kill'))
+}
+{
+  const s = setup()
+  s.join('a', 'Alice'); s.join('b', 'Bob')
+  s.place('a', [0, 0, 5]); s.place('b', [0, 0, 0])
+  s.msg('a', { t: 'fire', w: 'fi', o: [0, 1.2, 5], e: [0, 1.1, 0], hit: 'b' })
+  check('fists: not from 5 m away', s.hp('b') === 100)
 }
 
 // ---- falls: the client's number, capped, rate-limited, a death without a frag

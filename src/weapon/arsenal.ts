@@ -54,20 +54,22 @@ const VM_SHIFT = new THREE.Vector3(-0.2, 0.05, 0)
 const VM_SHIFTS: Partial<Record<WeaponId, THREE.Vector3>> = {
   pi: new THREE.Vector3(-0.34, 0.08, 0),
   kn: new THREE.Vector3(-0.3, 0.07, 0),
+  fi: new THREE.Vector3(-0.3, 0.07, 0),
 }
 const vmShift = (w: WeaponId) => VM_SHIFTS[w] ?? VM_SHIFT
 /** Third person: how far a short weapon is held out, and where the left hand goes (rifle frame X) */
 const HOLD: Partial<Record<WeaponId, { forward: number; fore: number }>> = {
   pi: { forward: 0.3, fore: 0.2 },
   kn: { forward: 0.22, fore: 0.32 },
+  fi: { forward: 0.18, fore: 0.3 },
 }
-/** Knife: the stab's length (s) */
+/** Knife and fists: the stab / punch length (s) */
 const STAB_TIME = 0.28
 const ZERO2 = new THREE.Vector2()
 const SWITCH_TIME = 0.32
-const LOW: Record<WeaponId, number> = { rail: 3, mg: 8, rl: 1, gr: 1, sn: 1, pi: 3, kn: -1 }
+const LOW: Record<WeaponId, number> = { rail: 3, mg: 8, rl: 1, gr: 1, sn: 1, pi: 3, kn: -1, fi: -1 }
 /** Strength of a hit on loose things (m/s on 1 kg) */
-const KNOCK: Record<WeaponId, number> = { rail: 9, mg: 2.2, rl: 10, gr: 6, sn: 12, pi: 3, kn: 4 }
+const KNOCK: Record<WeaponId, number> = { rail: 9, mg: 2.2, rl: 10, gr: 6, sn: 12, pi: 3, kn: 4, fi: 3 }
 /** Sniper: when in the bolt cycle (fraction of the cooldown) the bolt is worked */
 const BOLT_FROM = 0.18
 const BOLT_TO = 0.82
@@ -90,6 +92,14 @@ const _muzzle: Record<WeaponId, THREE.Vector3> = {
   sn: new THREE.Vector3(...WEAPONS.sn.muzzle),
   pi: new THREE.Vector3(...WEAPONS.pi.muzzle),
   kn: new THREE.Vector3(...WEAPONS.kn.muzzle),
+  fi: new THREE.Vector3(...WEAPONS.fi.muzzle),
+}
+
+const LOADOUT_KEY = 'gubbe-loadout'
+function initialLoadoutAll() {
+  const q = new URLSearchParams(location.search).get('loadout')
+  if (q !== null) return q === 'all'
+  try { return localStorage.getItem(LOADOUT_KEY) === 'all' } catch { return false }
 }
 
 export interface ArsenalDeps {
@@ -109,12 +119,12 @@ export interface ArsenalDeps {
 export interface HudState { label: string; count: string; hint: string; low: boolean; reload: number }
 
 export class Arsenal {
-  /** pistol and knife: always (WeaponDef.always) */
+  /** pistol, knife and fists: always (WeaponDef.always) */
   readonly owned = new Set<WeaponId>(ORDER.filter((id) => WEAPONS[id].always))
   current: WeaponId = 'rail'
   last: WeaponId = 'rail'
-  readonly mag: Record<WeaponId, number> = { rail: 0, mg: WEAPONS.mg.mag, rl: WEAPONS.rl.mag, gr: 0, sn: WEAPONS.sn.mag, pi: WEAPONS.pi.mag, kn: 0 }
-  readonly reserve: Record<WeaponId, number> = { rail: Infinity, mg: 0, rl: 0, gr: 0, sn: 0, pi: Infinity, kn: 0 }
+  readonly mag: Record<WeaponId, number> = { rail: 0, mg: WEAPONS.mg.mag, rl: WEAPONS.rl.mag, gr: 0, sn: WEAPONS.sn.mag, pi: WEAPONS.pi.mag, kn: 0, fi: 0 }
+  readonly reserve: Record<WeaponId, number> = { rail: Infinity, mg: 0, rl: 0, gr: 0, sn: 0, pi: Infinity, kn: 0, fi: 0 }
   /** The sniper's scope and its round (made the first time he has a sniper rifle) */
   scope: Scope | null = null
   private snFx: SniperFx | null = null
@@ -162,17 +172,19 @@ export class Arsenal {
     rail: { owned: false, ammo: null, low: false }, mg: { owned: false, ammo: null, low: false },
     rl: { owned: false, ammo: null, low: false }, gr: { owned: false, ammo: null, low: false },
     sn: { owned: false, ammo: null, low: false }, pi: { owned: false, ammo: null, low: false },
-    kn: { owned: false, ammo: null, low: false },
+    kn: { owned: false, ammo: null, low: false }, fi: { owned: false, ammo: null, low: false },
   }
-  /** knife: 0..1 through a stab (0: not stabbing) */
+  /** knife / fists: 0..1 through a stab or punch (0: not at it) */
   private stabT = 0
   private blades: THREE.Object3D[] = []
   /** the pistol's light zoom is written to the aim hook */
   private pistolZoom = false
   private bolts: THREE.Object3D[] = []
+  /** magazines on both models ('<id>-mag'): out and back in through a reload */
+  private mags: Array<{ id: WeaponId; obj: THREE.Object3D; y: number }> = []
   private reduceMotion = matchMedia('(prefers-reduced-motion: reduce)').matches
   /** test hook: count of shots per weapon */
-  readonly fired: Record<WeaponId, number> = { rail: 0, mg: 0, rl: 0, gr: 0, sn: 0, pi: 0, kn: 0 }
+  readonly fired: Record<WeaponId, number> = { rail: 0, mg: 0, rl: 0, gr: 0, sn: 0, pi: 0, kn: 0, fi: 0 }
   /** test hook: the last knife stab (what it hit, from behind, damage) */
   readonly lastStab = { hit: '', back: false, damage: 0 }
 
@@ -195,7 +207,7 @@ export class Arsenal {
         this.d.weapon.disabled = true
         this.scope?.drop()
       }
-      if (e.t === 'respawn') this.d.weapon.disabled = false
+      if (e.t === 'respawn') { this.d.weapon.disabled = false; this.applyLoadout() }
     })
     this.listen()
   }
@@ -203,6 +215,7 @@ export class Arsenal {
   /** After the rifle has loaded and the weapon has its viewmodel (src/main.ts) */
   init(rifle: Interactable) {
     this.rifle = rifle
+    this.applyLoadout()
     const { world, view, viewGroup, scale } = this.d.weapon.models
     if (world) {
       this.tpOriginals = [...world.children]
@@ -230,6 +243,8 @@ export class Arsenal {
       if (bolt) this.bolts.push(bolt)
       const blade = m.getObjectByName('kn-blade')
       if (blade) this.blades.push(blade)
+      const mag = m.getObjectByName(`${id}-mag`)
+      if (mag) this.mags.push({ id, obj: mag, y: mag.position.y })
       h.add(m)
       into.set(id, m)
     }
@@ -240,7 +255,7 @@ export class Arsenal {
   private listen() {
     document.addEventListener('keydown', (e) => {
       if (isChatActive() || e.repeat) return
-      const n = e.code.startsWith('Digit') ? Number(e.code.slice(5)) : 0
+      const n = e.code.startsWith('Digit') ? Number(e.code.slice(5)) : -1 // the fists are on 0
       const w = ORDER.find((id) => WEAPONS[id].slot === n)
       if (w) this.select(w)
       else if (e.code === 'KeyQ') this.select(this.last)
@@ -301,13 +316,21 @@ export class Arsenal {
       standIn.getObjectByName('w2-holder')?.removeFromParent()
       scene.add(standIn)
     }
-    const ok = await this.d.equip()
-    this.equipping = false
-    if (!ok) { standIn?.removeFromParent(); return }
-    if (standIn) this.borrowed = { pos, quat, standIn }
+    // the chosen weapon at once: equip() waits for the hold clip, and until then the
+    // carrier would show (and fire) the railgun he may not even have
+    const prev = { last: this.last, current: this.current }
     this.last = this.current
     this.current = id
     this.switchT = 0
+    const ok = await this.d.equip()
+    this.equipping = false
+    if (!ok) {
+      standIn?.removeFromParent()
+      this.last = prev.last
+      this.current = prev.current
+      return
+    }
+    if (standIn) this.borrowed = { pos, quat, standIn }
   }
 
   // ---------- firing ----------
@@ -319,8 +342,8 @@ export class Arsenal {
     if (w === 'gr') {
       if (this.reserve.gr <= 0) { this.d.say('* Out of grenades'); return false }
       this.reserve.gr--
-    } else if (w === 'kn') {
-      // the knife: no rounds
+    } else if (w === 'kn' || w === 'fi') {
+      // the knife and the fists: no rounds
     } else {
       if (this.mag[w] <= 0) { this.reload(); return false }
       this.mag[w]--
@@ -335,15 +358,15 @@ export class Arsenal {
     else if (w === 'rl') this.fireRocket()
     else if (w === 'sn') this.fireSniper()
     else if (w === 'pi') this.firePistol()
-    else if (w === 'kn') this.stab()
+    else if (w === 'kn' || w === 'fi') this.stab(w)
     else this.throwGrenade()
-    if (w !== 'gr' && w !== 'kn' && this.mag[w] === 0) this.reload()
+    if (w !== 'gr' && w !== 'kn' && w !== 'fi' && this.mag[w] === 0) this.reload()
     return true
   }
 
   reload() {
     const w = this.current
-    if (w === 'rail' || w === 'gr' || w === 'kn' || !this.d.weapon.holding || this.reloadT >= 0) return
+    if (w === 'rail' || w === 'gr' || w === 'kn' || w === 'fi' || !this.d.weapon.holding || this.reloadT >= 0) return
     if (this.mag[w] >= WEAPONS[w].mag || this.reserve[w] <= 0) return
     this.reloadT = 0
   }
@@ -427,12 +450,13 @@ export class Arsenal {
   /**
    * Knife: a stab from the chest along the view, ~2 m. Someone close in front of him who
    * the ray just misses still counts (a melee cone). From behind (he faces away) it is a
-   * frag (KNIFE_BACK), else WEAPONS.kn.damage.
+   * frag (KNIFE_BACK), else WEAPONS.kn.damage. Fists: the same, shorter and softer, a punch
+   * is never a backstab.
    */
-  private stab() {
+  private stab(w: 'kn' | 'fi' = 'kn') {
     const { weapon, player } = this.d
     this.stabT = 0.001
-    const range = WEAPONS.kn.range!
+    const range = WEAPONS[w].range!
     camera.updateMatrixWorld()
     camera.getWorldDirection(_d)
     _o.copy(player.position)
@@ -461,20 +485,20 @@ export class Arsenal {
     // from behind: the one he stabs faces (almost) the same way as the stab
     let back = false
     const yaw = weapon.shotHook?.yawOf?.(hit.object)
-    if (yaw !== undefined && yaw !== null) {
+    if (w === 'kn' && yaw !== undefined && yaw !== null) {
       _c.subVectors(hit.point, _o).setY(0).normalize()
       back = Math.sin(yaw) * _c.x + Math.cos(yaw) * _c.z > 0.35
     }
-    const damage = back ? KNIFE_BACK : WEAPONS.kn.damage
+    const damage = back ? KNIFE_BACK : WEAPONS[w].damage
     _d.subVectors(hit.point, _o).normalize()
-    // a blade leaves sparks, not a scorch mark
-    this.resolveHit(hit, _d, damage, KNOCK.kn, 'kn', back, false)
+    // a blade or a fist leaves sparks, not a scorch mark
+    this.resolveHit(hit, _d, damage, KNOCK[w], w, back, false)
     this.lastStab.hit = weapon.shotHook?.claims(hit.object) ? 'player' : weapon.targets.targetOf(hit.object) ? 'target' : 'world'
     this.lastStab.back = back
     this.lastStab.damage = damage
     if (back) this.hud.message('Backstab', 900)
     this.shake(0.25)
-    weapon.shotHook?.bullet?.('kn', _o, hit.point, hit.object, damage, back)
+    weapon.shotHook?.bullet?.(w, _o, hit.point, hit.object, damage, back)
   }
 
   /** Sniper: dead on when scoped and still, wide from the hip, worse on the move */
@@ -708,6 +732,24 @@ export class Arsenal {
     this.reloadT = -1
   }
 
+  /**
+   * Test mode "Spawn with all weapons" (Esc menu, ?loadout=all; saved): every weapon and
+   * full ammo now and at every respawn. Offline only: online the server owns the loadout.
+   */
+  loadoutAll = initialLoadoutAll()
+  setLoadoutAll(on: boolean) {
+    this.loadoutAll = on
+    try { localStorage.setItem(LOADOUT_KEY, on ? 'all' : '') } catch { /* storage blocked */ }
+    this.applyLoadout()
+  }
+  applyLoadout() {
+    if (!this.loadoutAll || this.health.server) return
+    for (const id of ORDER) this.owned.add(id)
+    this.scope ??= new Scope()
+    this.refillAmmo()
+    this.d.weapon.ammo = this.d.weapon.mag
+  }
+
   /** Multiplayer respawn (Quake: back to the railgun) */
   resetLoadout() {
     this.owned.clear()
@@ -769,8 +811,10 @@ export class Arsenal {
     this.switchT = Math.min(1, this.switchT + dt / SWITCH_TIME)
     if (this.throwT > 0) { this.throwT += dt / 0.35; if (this.throwT >= 1) this.throwT = 0 }
     const w = this.current
+    // sprinting puts the reload off, as a switch does (R or the next shot starts it again)
+    const sprinting = (this.d.player as { isSprinting?: boolean }).isSprinting === true
     if (this.reloadT >= 0) {
-      if (!holding || w === 'rail' || w === 'gr' || w === 'kn') this.reloadT = -1
+      if (!holding || sprinting || w === 'rail' || w === 'gr' || w === 'kn' || w === 'fi') this.reloadT = -1
       else {
         this.reloadT += dt
         if (this.reloadT >= WEAPONS[w].reload) {
@@ -803,11 +847,22 @@ export class Arsenal {
       const k = this.stabT > 0 ? Math.sin(this.stabT * Math.PI) : 0
       for (const b of this.blades) { b.position.x = 0.24 - 0.32 * k; b.position.y = -0.08 + 0.05 * k; b.rotation.x = 0.5 * k }
     }
-    // third person: short weapons held out in front
+    // reload: the magazine drops out, is gone a moment (the new one), and goes back in;
+    // third person: the weapon comes down and rolls to the left hand (src/weapon/index.ts)
+    const rp = holding ? this.reloadProgress() : 0
+    const out = rp <= 0 ? 0 : rp < 0.3 ? rp / 0.3 : rp < 0.7 ? 1 : (1 - rp) / 0.3
+    for (const m of this.mags) {
+      const mine = m.id === w && rp > 0
+      m.obj.position.y = m.y - (mine ? 0.16 * out : 0)
+      m.obj.visible = !(mine && rp > 0.42 && rp < 0.58)
+    }
+    weapon.reloadPose = rp > 0 ? Math.sin(rp * Math.PI) : 0
+    // third person: short weapons held out in front; a stab or a punch thrusts the arm out
     const hold = holding ? HOLD[w] : undefined
-    weapon.holdForward = hold?.forward ?? 0
+    const thrust = this.stabT > 0 && (w === 'kn' || w === 'fi') ? Math.sin(this.stabT * Math.PI) * 0.35 : 0
+    weapon.holdForward = (hold?.forward ?? 0) + thrust
     weapon.foreAt = hold?.fore ?? null
-    if (holding) this.hands.update(dt, w, this.reloadProgress(), this.throwT, w === 'rail' ? null : vmShift(w), bolt, w === 'kn' ? this.stabT : 0)
+    if (holding) this.hands.update(dt, w, this.reloadProgress(), this.throwT, w === 'rail' ? null : vmShift(w), bolt, w === 'kn' || w === 'fi' ? this.stabT : 0)
 
     // grenade: the throw arc
     const arc = holding && w === 'gr' && !weapon.holstered && this.reserve.gr > 0 && !weapon.disabled
@@ -890,9 +945,7 @@ export class Arsenal {
 
   /** 0..1 while reloading this weapon, else 0 */
   private reloadProgress() {
-    if (this.current === 'rail') {
-      return this.d.weapon.reloading ? 0.5 : 0
-    }
+    if (this.current === 'rail') return this.d.weapon.railReload
     return this.reloadT >= 0 ? Math.min(1, this.reloadT / WEAPONS[this.current].reload) : 0
   }
 
@@ -951,9 +1004,9 @@ export class Arsenal {
       o.hint = 'Click to throw'
       o.low = this.reserve.gr <= LOW.gr
       o.reload = 0
-    } else if (w === 'kn') {
+    } else if (w === 'kn' || w === 'fi') {
       o.count = ''
-      o.hint = 'Click to stab'
+      o.hint = w === 'kn' ? 'Click to stab' : 'Click to punch'
       o.low = false
       o.reload = 0
     } else {
@@ -979,7 +1032,7 @@ export class Arsenal {
         s.owned = this.owned.has(id)
         if (id === 'rail') { s.ammo = s.owned ? weapon.ammo : null; s.low = weapon.ammo <= LOW.rail }
         else if (id === 'gr') { s.ammo = s.owned ? this.reserve.gr : null; s.low = this.reserve.gr <= 0 }
-        else if (id === 'kn') { s.ammo = null; s.low = false }
+        else if (id === 'kn' || id === 'fi') { s.ammo = null; s.low = false }
         else if (id === 'pi') { s.ammo = this.mag.pi; s.low = this.mag.pi <= LOW.pi }
         else { const n = this.mag[id] + this.reserve[id]; s.ammo = s.owned ? n : null; s.low = n <= LOW[id] }
       }

@@ -81,6 +81,7 @@ const L_RELOAD: Record<WeaponId, THREE.Vector3> = {
   sn: vmPoint(0.03, -0.16),
   pi: vmPoint(0.27, -0.17),
   kn: vmPoint(0.2, -0.2),
+  fi: vmPoint(0.2, -0.2),
 }
 /** Pistol: the left hand cups the right under the grip */
 const PI_FORE = vmPoint(0.235, -0.115, 0.04)
@@ -88,6 +89,8 @@ const PI_FORE = vmPoint(0.235, -0.115, 0.04)
 const BOLT = vmPoint(0.14, 0.0, -0.08)
 /** Grenade: the left hand rests low, out of the way */
 const L_FREE = new THREE.Vector3(-0.16, -0.3, 0.05)
+/** Fists: the left one up in a guard */
+const L_GUARD = new THREE.Vector3(-0.13, -0.15, -0.12)
 
 export class FpsHands {
   readonly group = new THREE.Group()
@@ -104,7 +107,8 @@ export class FpsHands {
 
   /**
    * reload: 0..1 progress (0 when not reloading); throw: 0..1 grenade throw swing;
-   * bolt: 0..1 through working the sniper's bolt (0: hand on the grip); stab: 0..1 through a knife stab
+   * bolt: 0..1 through working the sniper's bolt (0: hand on the grip); stab: 0..1 through a knife
+   * stab or a punch
    */
   update(dt: number, w: WeaponId, reload: number, throwK: number, shift: THREE.Vector3 | null, bolt = 0, stab = 0) {
     this.t += dt
@@ -115,12 +119,16 @@ export class FpsHands {
     _w.copy(GRIP).add(_s)
     if (w === 'gr' && throwK > 0) _w.add(_d.set(0.02, 0.12 * Math.sin(throwK * Math.PI), -0.18 * throwK))
     if (bolt > 0) _w.lerp(_d.copy(BOLT).add(_s), Math.sin(Math.min(bolt, 1) * Math.PI))
-    // the knife's handle goes forward with the stab (src/weapon/arsenal.ts moves the blade the same)
-    if (stab > 0) { const k = Math.sin(Math.min(stab, 1) * Math.PI); _w.z -= 0.32 * k; _w.y += 0.05 * k }
+    // the knife's handle goes forward with the stab (src/weapon/arsenal.ts moves the blade the same);
+    // a punch goes further, up to the crosshair
+    if (stab > 0) {
+      const k = Math.sin(Math.min(stab, 1) * Math.PI)
+      if (w === 'fi') { _w.z -= 0.38 * k; _w.y += 0.1 * k; _w.x -= 0.08 * k } else { _w.z -= 0.32 * k; _w.y += 0.05 * k }
+    }
     place(this.right.root, _w, R_ELBOW)
     // left hand: forend, magazine during a reload, low and free with a grenade
-    const free = w === 'gr' || w === 'kn'
-    const want = free ? L_FREE : w === 'pi' ? PI_FORE : FORE
+    const free = w === 'gr' || w === 'kn' || w === 'fi'
+    const want = w === 'fi' ? L_GUARD : free ? L_FREE : w === 'pi' ? PI_FORE : FORE
     _e.copy(want).add(free ? ZERO : _s).lerp(_r.copy(L_RELOAD[w]).add(_s), r)
     this.lw.lerp(_e, Math.min(1, dt * 14))
     place(this.left.root, this.lw, L_ELBOW)

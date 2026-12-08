@@ -42,6 +42,14 @@ function tube(r: number, len: number, m: THREE.Material, x: number, y = 0, z = 0
   return mesh
 }
 
+/** A magazine as its own group ('<id>-mag'): the arsenal drops it out and back in on a reload */
+function magazine(id: WeaponId, ...parts: THREE.Object3D[]) {
+  const m = new THREE.Group()
+  m.name = `${id}-mag`
+  m.add(...parts)
+  return m
+}
+
 function machinegun() {
   const g = new THREE.Group()
   g.add(box(0.5, 0.1, 0.07, M.metal, 0.08, 0.02)) // receiver
@@ -54,7 +62,7 @@ function machinegun() {
   const drum = new THREE.Mesh(new THREE.CylinderGeometry(0.07, 0.07, 0.05, 12), M.orange)
   drum.rotation.x = Math.PI / 2
   drum.position.set(0.06, -0.08, 0)
-  g.add(drum) // drum magazine
+  g.add(magazine('mg', drum)) // drum magazine
   g.add(box(0.18, 0.08, 0.05, M.indigo, 0.42, -0.01)) // stock
   return g
 }
@@ -98,8 +106,9 @@ function sniperRifle() {
   g.add(box(0.3, 0.1, 0.06, M.wood, 0.42, -0.02)) // butt stock
   g.add(box(0.16, 0.035, 0.055, M.wood, 0.4, 0.045)) // cheek rest
   g.add(box(0.03, 0.13, 0.068, M.dark, 0.575, -0.025)) // butt pad
-  g.add(box(0.07, 0.09, 0.045, M.dark, 0.03, -0.075)) // magazine (5)
-  g.add(box(0.05, 0.012, 0.05, M.orange, 0.03, -0.122)) // magazine floor plate
+  g.add(magazine('sn',
+    box(0.07, 0.09, 0.045, M.dark, 0.03, -0.075), // magazine (5)
+    box(0.05, 0.012, 0.05, M.orange, 0.03, -0.122))) // magazine floor plate
   g.add(box(0.07, 0.03, 0.012, M.dark, 0.17, -0.07, 0)) // trigger guard
   // scope: tube on two rings, bigger objective at the front, a cyan lens glint at both ends
   g.add(tube(0.022, 0.34, M.dark, -0.02, 0.115, 0, 10)) // scope tube
@@ -136,7 +145,7 @@ function pistol() {
   g.add(box(0.012, 0.012, 0.008, M.orange, 0.08, 0.026)) // front sight
   g.add(box(0.18, 0.026, 0.028, M.dark, 0.165, -0.03)) // frame
   g.add(box(0.05, 0.11, 0.03, M.indigo, 0.245, -0.09).rotateZ(-0.22)) // grip
-  g.add(box(0.035, 0.008, 0.024, M.orange, 0.265, -0.148).rotateZ(-0.22)) // magazine base
+  g.add(magazine('pi', box(0.035, 0.008, 0.024, M.orange, 0.265, -0.148).rotateZ(-0.22))) // magazine base
   g.add(box(0.045, 0.026, 0.01, M.dark, 0.2, -0.05)) // trigger guard
   g.add(tube(0.009, 0.02, M.dark, 0.064, 0.0, 0, 8)) // muzzle
   return g

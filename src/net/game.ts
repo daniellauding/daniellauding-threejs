@@ -143,8 +143,8 @@ class Session {
           else this.client.send({ t: 'shot', o: v3(muzzle), e: v3(end), hit: target?.info.id })
           return
         }
-        // pistol and knife (features 4; older servers: local only)
-        if ((w === 'pi' || w === 'kn') && this.features >= FEATURE_SNIPER) {
+        // pistol, knife and fists (features 4; older servers: local only)
+        if ((w === 'pi' || w === 'kn' || w === 'fi') && this.features >= FEATURE_SNIPER) {
           this.client.send({ t: 'fire', w, o: v3(muzzle), e: v3(end), hit: target?.info.id, ...(w === 'kn' && head ? { back: true } : {}) })
           return
         }
@@ -296,7 +296,7 @@ class Session {
         if (r?.rifle) { const mz = r.muzzle(this._e); if (mz.distanceTo(o) < 2.5) o.copy(mz) }
         // every round and stab that lands on a vehicle here hurts it (its own weapon's damage)
         vehicleHits.remoteShot(m.e, WEAPONS[m.w].damage)
-        if (m.w === 'kn') break // a stab: nothing flies (the hp and kill messages tell the rest)
+        if (m.w === 'kn' || m.w === 'fi') break // a stab or a punch: nothing flies (the hp and kill messages tell the rest)
         if (m.w === 'sn') this.d.weapon.arsenal?.remoteSniper(o, this._e.fromArray(m.e))
         else this.d.weapon.arsenal?.remoteBullet(o, this._e.fromArray(m.e))
         break

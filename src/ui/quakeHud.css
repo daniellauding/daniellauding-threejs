@@ -245,8 +245,8 @@ body.q-hud-on #instructions {
     display: none;
   }
 }
-/* mid widths: with seven slots the bar would reach the ammo panel in the corner */
-@media (min-width: 769px) and (max-width: 1140px) {
+/* mid widths: with eight slots (fists on 0) the bar would reach the ammo panel in the corner */
+@media (min-width: 769px) and (max-width: 1340px) {
   .q-slot {
     width: 46px;
   }

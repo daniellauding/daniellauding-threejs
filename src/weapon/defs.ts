@@ -1,12 +1,12 @@
 /**
- * The arsenal (Quake-style, slots 1–7). The railgun's own numbers stay in
+ * The arsenal (Quake-style, slots 1–7, fists on 0). The railgun's own numbers stay in
  * src/weapon/index.ts (and party/arena.ts); the others are tuned here.
  * The sniper rifle (slot 5) only exists on maps that place one (src/maps).
- * The pistol (6) and the knife (7) are always with him once he has a weapon out.
+ * The pistol (6), the knife (7) and the fists (0) are always his: the key draws them.
  * Slot numbers are only read from here (keys, HUD), so renumbering is one place.
  */
 
-export type WeaponId = 'rail' | 'mg' | 'rl' | 'gr' | 'sn' | 'pi' | 'kn'
+export type WeaponId = 'rail' | 'mg' | 'rl' | 'gr' | 'sn' | 'pi' | 'kn' | 'fi'
 
 export interface WeaponDef {
   id: WeaponId
@@ -80,9 +80,16 @@ export const WEAPONS: Record<WeaponId, WeaponDef> = {
     cooldown: 0.5, reload: 0, damage: 50, auto: false, muzzle: [0.0, -0.076, 0],
     always: true, range: 2.1,
   },
+  // fists: a punch, shorter and softer than the knife (the server's copy: FI_* in src/net/protocol.ts)
+  fi: {
+    id: 'fi', slot: 0, short: 'FISTS', name: 'Fists', mag: 0, start: 0, max: 0,
+    cooldown: 0.45, reload: 0, damage: 25, auto: false, muzzle: [0.0, 0.0, 0],
+    always: true, range: 1.7,
+  },
 }
 
-export const ORDER: WeaponId[] = ['rail', 'mg', 'rl', 'gr', 'sn', 'pi', 'kn']
+/** Slot order on the keyboard and in the HUD: 1–7, then 0 */
+export const ORDER: WeaponId[] = ['rail', 'mg', 'rl', 'gr', 'sn', 'pi', 'kn', 'fi']
 /** A knife in the back: more than anyone's health */
 export const KNIFE_BACK = 200
 

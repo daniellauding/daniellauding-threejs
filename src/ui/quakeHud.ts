@@ -20,6 +20,7 @@ const ICONS: Record<WeaponId | 'health' | 'armor', string> = {
   sn: 'M1 14h19l2-1h7v2h-7l-2 1h-4l-3 4H9l1-4H1z M8 9h9v3H8z M10 12h2v1h-2z M14 12h2v1h-2z',
   pi: 'M6 9h19v5H14l-1 2h-3l-1 6H4l2-8H6z M17 14h3v2h-3z',
   kn: 'M3 17l14-7h9l-2 4H17L5 19z M17 10h2v4h-2z',
+  fi: 'M7 11h16v3h2v7l-3 4H10l-3-4z M8 7h3v4H8z M12 6h3v5h-3z M16 6h3v5h-3z M20 7h3v4h-3z',
   health: 'M11 3h8v8h8v8h-8v8h-8v-8H3v-8h8z',
   armor: 'M15 3l11 4v7c0 7-5 11-11 14C9 25 4 21 4 14V7z',
 }

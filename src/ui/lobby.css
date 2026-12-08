@@ -453,19 +453,18 @@
   background: rgba(31, 98, 168, 0.85);
 }
 
-@media (pointer: coarse), (max-width: 768px) {
-  #mp-corner {
-    top: 8px;
-    left: 8px;
-    padding: 6px 10px;
-  }
-  #mp-corner .mp-keyhint {
-    display: none;
-  }
-  #mp-feed {
-    top: 8px;
-    right: 8px;
-  }
+/* touch input or a narrow window (src/input/inputMode.ts) */
+:root:is(.touch-ui, .compact-ui) #mp-corner {
+  top: 8px;
+  left: 8px;
+  padding: 6px 10px;
+}
+:root:is(.touch-ui, .compact-ui) #mp-corner .mp-keyhint {
+  display: none;
+}
+:root:is(.touch-ui, .compact-ui) #mp-feed {
+  top: 8px;
+  right: 8px;
 }
 
 @media (prefers-reduced-motion: reduce) {

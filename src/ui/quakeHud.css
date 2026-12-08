@@ -190,37 +190,36 @@ body.q-hud-on #instructions {
   border-radius: 0 0 10px 10px;
 }
 
-@media (pointer: coarse), (max-width: 768px) {
-  /* phone: the bottom belongs to the stick, the action bar and the ammo counter */
-  #q-hud {
-    top: 10px;
-    bottom: auto;
-    gap: 6px;
-    padding: 4px 6px;
-  }
-  .q-vitals {
-    gap: 8px;
-    padding: 0 6px 0 2px;
-  }
-  .q-stat b {
-    font-size: 18px;
-  }
-  .q-stat svg {
-    width: 14px;
-    height: 14px;
-  }
-  .q-slot {
-    width: 44px;
-    height: 44px;
-  }
-  .q-slot svg {
-    width: 24px;
-    height: 16px;
-  }
-  /* multiplayer / bots: under the player counter in the corner */
-  body:has(#mp-corner) #q-hud {
-    top: 96px;
-  }
+/* touch input or a narrow window (src/input/inputMode.ts) */
+/* phone: the bottom belongs to the stick, the action bar and the ammo counter */
+:root:is(.touch-ui, .compact-ui) #q-hud {
+  top: 10px;
+  bottom: auto;
+  gap: 6px;
+  padding: 4px 6px;
+}
+:root:is(.touch-ui, .compact-ui) .q-vitals {
+  gap: 8px;
+  padding: 0 6px 0 2px;
+}
+:root:is(.touch-ui, .compact-ui) .q-stat b {
+  font-size: 18px;
+}
+:root:is(.touch-ui, .compact-ui) .q-stat svg {
+  width: 14px;
+  height: 14px;
+}
+:root:is(.touch-ui, .compact-ui) .q-slot {
+  width: 44px;
+  height: 44px;
+}
+:root:is(.touch-ui, .compact-ui) .q-slot svg {
+  width: 24px;
+  height: 16px;
+}
+/* multiplayer / bots: under the player counter in the corner */
+:root:is(.touch-ui, .compact-ui) body:has(#mp-corner) #q-hud {
+  top: 96px;
 }
 
 @media (prefers-reduced-motion: reduce) {

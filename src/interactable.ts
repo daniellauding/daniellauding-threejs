@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js'
+import { isTouchUi } from './input/inputMode'
 
 export type InteractionType = 'hold' | 'sit' | 'ride' | 'decoration' | 'mount'
 
@@ -187,7 +188,6 @@ export class Interactable {
 /**
  * Manages all interactable objects in the scene
  */
-const COARSE = matchMedia('(pointer: coarse)')
 
 export class InteractionManager {
   items: Interactable[] = []
@@ -232,7 +232,7 @@ export class InteractionManager {
 
     // Show/hide prompt (only write to DOM on change)
     // Touch: the prompt itself is the button (there is no G key), also for letting go again
-    const touch = COARSE.matches
+    const touch = isTouchUi()
     // a horse to ride wins over what is in his hands (riding holsters the rifle)
     const horse = this.nearestItem?.config.type === 'mount'
     const holding = touch && this.activeItem && this.activeItem.config.name !== 'Rifle' && !horse

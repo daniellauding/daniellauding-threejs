@@ -1,15 +1,22 @@
 /**
  * Fullscreen (button top right, Esc menu, Shift+Enter). In Chromium the keyboard
  * lock keeps Esc for the game (menu) while fullscreen: holding Esc leaves. Hidden
- * where an element cannot go fullscreen (iPhone Safari) and on touch screens.
+ * where an element cannot go fullscreen (iPhone Safari) and while the touch UI is on
+ * (src/input/inputMode.ts: touch input, not a touch-capable screen used with a mouse).
  */
+
+import { isTouchUi, onInputModeChange } from '../input/inputMode'
 
 type KeyboardLock = { lock?: (codes?: string[]) => Promise<void>; unlock?: () => void }
 const keyboardApi = () => (navigator as Navigator & { keyboard?: KeyboardLock }).keyboard
 
-export const fullscreenSupported = () =>
-  !!document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === 'function' &&
-  !matchMedia('(pointer: coarse)').matches
+const fullscreenApi = () =>
+  !!document.fullscreenEnabled && typeof document.documentElement.requestFullscreen === 'function'
+
+export const fullscreenSupported = () => fullscreenApi() && !isTouchUi()
+
+/** Set by the game: going fullscreen also captures the mouse where the camera wants it */
+export const fullscreenHooks = { entered: null as (() => void) | null }
 
 export const isFullscreen = () => !!document.fullscreenElement
 
@@ -21,6 +28,7 @@ export async function toggleFullscreen() {
       await document.exitFullscreen()
     } else {
       await document.documentElement.requestFullscreen()
+      fullscreenHooks.entered?.()
       await keyboardApi()?.lock?.(['Escape'])
     }
   } catch {
@@ -38,7 +46,7 @@ const ICON_ENTER = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden=
 const ICON_EXIT = '<svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true"><path fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" d="M9 4v5H4M20 9h-5V4M15 20v-5h5M4 15h5v5"/></svg>'
 
 export function initFullscreen() {
-  if (!fullscreenSupported()) return
+  if (!fullscreenApi()) return
   const btn = document.createElement('button')
   btn.id = 'fullscreen-btn'
   btn.type = 'button'
@@ -48,7 +56,10 @@ export function initFullscreen() {
     btn.blur()
   })
   document.body.appendChild(btn)
-  document.body.classList.add('has-fullscreen-btn')
+  onInputModeChange((touch) => {
+    btn.hidden = touch
+    document.body.classList.toggle('has-fullscreen-btn', !touch)
+  })
 
   const sync = () => {
     const on = isFullscreen()

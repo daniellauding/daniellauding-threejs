@@ -1,6 +1,7 @@
 import type { EnvironmentType } from '../environment'
 import { addChatMessage, isChatActive } from './chat'
 import { fullscreenSupported, toggleFullscreen, onFullscreenChange } from './fullscreen'
+import { onInputModeChange } from '../input/inputMode'
 
 // --- GUI Menu (Esc or Start button) ---
 export const menuEl = document.createElement('div')
@@ -125,8 +126,8 @@ export function initMenu(deps: MenuDeps) {
 
   // Fullscreen: only where the page can go fullscreen (not iPhone Safari, not touch)
   const fsBtn = menuEl.querySelector('[data-action="fullscreen"]') as HTMLButtonElement
-  if (fullscreenSupported()) {
-    fsBtn.hidden = false
+  if (document.fullscreenEnabled) {
+    onInputModeChange(() => { fsBtn.hidden = !fullscreenSupported() })
     onFullscreenChange((on) => {
       fsBtn.textContent = on ? 'Exit fullscreen' : 'Fullscreen'
       fsBtn.setAttribute('aria-pressed', String(on))

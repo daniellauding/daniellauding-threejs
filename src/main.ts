@@ -12,8 +12,8 @@ import { scene, camera, renderer, registerCollidable, refreshCollidableFor, scen
 import { initChat, addChatMessage, addChatCommand, isChatActive } from './ui/chat'
 import { initEmotePanel, emotePanel } from './ui/emotePanel'
 import { initMenu } from './ui/menu'
-import { initFullscreen } from './ui/fullscreen'
-import { initKeyboard, toggleFpsMode, isAiming, cancelAim, isFpsMode, cam, keys, actionHooks } from './input/keyboard'
+import { initFullscreen, fullscreenHooks } from './ui/fullscreen'
+import { initKeyboard, toggleFpsMode, isAiming, cancelAim, isFpsMode, cam, keys, actionHooks, wantsPointerLock, lockPointer } from './input/keyboard'
 import { props } from './props'
 import { initTouch } from './input/touch'
 import { initTouchAim } from './input/touchAim'
@@ -251,6 +251,8 @@ vehicleHooks.hurt = (amount, from) => arsenal.health.damage(amount, from)
 }
 initKeyboard({ player, character, interactions, interactionAnims, handleInteraction, throwHeld, shoot: () => weapon.shoot(), reload: () => weapon.reload() })
 initFullscreen()
+// fullscreen is for playing: take the mouse too (first person, aiming, the shoulder range)
+fullscreenHooks.entered = () => { if (wantsPointerLock()) void lockPointer() }
 initTouch()
 initTouchAim()
 initGamepad()

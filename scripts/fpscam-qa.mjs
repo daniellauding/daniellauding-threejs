@@ -46,7 +46,7 @@ const PRE = `
   const key = (code, type = 'keydown') => document.dispatchEvent(new KeyboardEvent(type, { code, bubbles: true }))
   const tap = async (code) => { key(code); await frame(); key(code, 'keyup') }
   const mouse = (type, o = {}) => C.dispatchEvent(new MouseEvent(type, { bubbles: true, cancelable: true, clientX: 640, clientY: 400, ...o }))
-  const move = async (dx, dy = 0, buttons = 0, steps = 10) => { for (let i = 0; i < steps; i++) { mouse('mousemove', { movementX: dx / steps, movementY: dy / steps, buttons }); await frame() } }
+  const move = async (dx, dy = 0, buttons = 0, steps = 10) => { for (let i = 0; i < steps; i++) { mouse('mousemove', { movementX: dx / steps, movementY: dy / steps, buttons, altKey: !!(G.keys.AltLeft || G.keys.AltRight) }); await frame() } }
   const drag = async (button, dx, dy = 0) => { mouse('mousedown', { button }); await move(dx, dy, button === 2 ? 2 : 1); mouse('mouseup', { button }) }
   const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a))
   const view = () => { const d = G.camera.getWorldDirection(new T.Vector3()); return { yaw: Math.atan2(d.x, d.z), pitch: Math.asin(d.y) } }
@@ -291,9 +291,9 @@ const realClick = async (button = 'left') => { await page.mouse.click(640, 420, 
   check('Esc menu: Add bot counts up (Bots: 0 → 1 → 2), Remove bots back to 0', /Bots: 0/.test(game.l0) && /Bots: 2/.test(game.l2) && /Bots: 0/.test(game.l3) && game.clearOff, game)
   check('Esc menu: Respawn puts him at the spawn, full health and ammo, camera behind, menu closed', game.menuClosed && Math.hypot(game.pos[0], game.pos[1]) < 1 && game.hp === 100 && game.ammo === 10 && game.behind < 0.05, game)
 
-  // a touch screen gets neither the lock nor the button (mobile unchanged)
+  // a touch screen gets neither the lock nor the button (mobile unchanged; the button is there but hidden)
   const tp = await openPage({ hasTouch: true, isMobile: true, viewport: { width: 390, height: 844 } })
-  const mob = await tp.evaluate(`(async () => { const C = window.__game.renderer.domElement; let calls = 0; C.requestPointerLock = () => { calls++; return Promise.resolve() }; C.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true })); return { calls, button: !!document.getElementById('fullscreen-btn'), overlay: !!document.querySelector('#play-overlay:not(.hidden)') } })()`)
+  const mob = await tp.evaluate(`(async () => { const C = window.__game.renderer.domElement; let calls = 0; C.requestPointerLock = () => { calls++; return Promise.resolve() }; C.dispatchEvent(new MouseEvent('mousedown', { button: 0, bubbles: true })); return { calls, button: !!document.getElementById('fullscreen-btn') && !document.getElementById('fullscreen-btn').hidden, overlay: !!document.querySelector('#play-overlay:not(.hidden)') } })()`)
   check('touch screen: no pointer lock, no fullscreen button, no overlay', mob.calls === 0 && !mob.button && !mob.overlay, mob)
   await tp.close()
 }

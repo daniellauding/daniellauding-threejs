@@ -1,11 +1,11 @@
 import { setAim, isAiming, toggleFpsMode, isFpsMode } from './keyboard'
+import { isTouchUi } from './inputMode'
 
 /**
  * Touch: AIM (scope / aim down sights) and 1P/3P buttons, stacked above the ammo panel
- * while a weapon is out. Additive: the action bar keeps its buttons; desktop never shows these.
+ * while a weapon is out and the touch UI is on (src/input/inputMode.ts). Additive: the action bar keeps its buttons.
  */
 export function initTouchAim() {
-  if (!matchMedia('(pointer: coarse)').matches) return
   const box = document.createElement('div')
   box.id = 'touch-aim'
   box.className = 'hidden'
@@ -32,7 +32,7 @@ export function initTouchAim() {
   let shown = false
   const tick = () => {
     const fire = document.getElementById('btn-fire')
-    const want = !!fire && !fire.classList.contains('hidden')
+    const want = isTouchUi() && !!fire && !fire.classList.contains('hidden')
     if (want !== shown) { shown = want; box.classList.toggle('hidden', !want); if (!want && isAiming()) void setAim(false) }
     if (shown) {
       const ammo = document.getElementById('weapon-ammo')

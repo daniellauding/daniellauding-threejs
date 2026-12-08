@@ -682,58 +682,52 @@ a.menu-btn[hidden] {
   pointer-events: none;
   transition: opacity 0.2s;
 }
-@media (pointer: coarse) {
-  #interact-prompt { pointer-events: auto; cursor: pointer; padding: 12px 24px; min-height: 44px; touch-action: manipulation; }
-  #interact-prompt.hidden { pointer-events: none; }
-}
+/* touch input (src/input/inputMode.ts) */
+:root.touch-ui #interact-prompt { pointer-events: auto; cursor: pointer; padding: 12px 24px; min-height: 44px; touch-action: manipulation; }
+:root.touch-ui #interact-prompt.hidden { pointer-events: none; }
 #interact-prompt.hidden {
   opacity: 0;
 }
 
 /* --- Touch / small screen: show on-screen controls --- */
-@media (pointer: coarse), (max-width: 768px) {
-  #mobile-controls { display: block; }
-  #mobile-bar { display: flex; }
-  #instructions { display: none; }
-
-  #chat-area {
-    bottom: 72px;
-    left: 10px;
-    width: calc(100vw - 20px);
-  }
-
-  #emote-panel {
-    bottom: 72px;
-    right: 10px;
-  }
-
-  #weapon-ammo {
-    right: 12px;
-    bottom: 76px;
-  }
-  #weapon-ammo .ammo-hint {
-    display: none;
-  }
-
-  #tps-stamina {
-    right: 12px;
-    bottom: 76px;
-    width: 130px;
-  }
-  #weapon-ammo:not(.hidden) ~ #tps-stamina {
-    bottom: 126px;
-  }
-  #tps-vehicle {
-    right: 12px;
-    bottom: 76px;
-    width: 130px;
-  }
-  #weapon-ammo:not(.hidden) ~ #tps-vehicle {
-    bottom: 126px;
-  }
-  #tps-cast {
-    bottom: 40%;
-  }
+/* on-screen controls: touch input or a narrow window (classes from src/input/inputMode.ts) */
+:root:is(.touch-ui, .compact-ui) #mobile-controls { display: block; }
+:root:is(.touch-ui, .compact-ui) #mobile-bar { display: flex; }
+:root:is(.touch-ui, .compact-ui) #instructions { display: none; }
+:root:is(.touch-ui, .compact-ui) #chat-area {
+  bottom: 72px;
+  left: 10px;
+  width: calc(100vw - 20px);
+}
+:root:is(.touch-ui, .compact-ui) #emote-panel {
+  bottom: 72px;
+  right: 10px;
+}
+:root:is(.touch-ui, .compact-ui) #weapon-ammo {
+  right: 12px;
+  bottom: 76px;
+}
+:root:is(.touch-ui, .compact-ui) #weapon-ammo .ammo-hint {
+  display: none;
+}
+:root:is(.touch-ui, .compact-ui) #tps-stamina {
+  right: 12px;
+  bottom: 76px;
+  width: 130px;
+}
+:root:is(.touch-ui, .compact-ui) #weapon-ammo:not(.hidden) ~ #tps-stamina {
+  bottom: 126px;
+}
+:root:is(.touch-ui, .compact-ui) #tps-vehicle {
+  right: 12px;
+  bottom: 76px;
+  width: 130px;
+}
+:root:is(.touch-ui, .compact-ui) #weapon-ammo:not(.hidden) ~ #tps-vehicle {
+  bottom: 126px;
+}
+:root:is(.touch-ui, .compact-ui) #tps-cast {
+  bottom: 40%;
 }
 
 /* Phone width: one more button (MOUNT) in the action bar – a little narrower so the
@@ -801,7 +795,8 @@ a.menu-btn[hidden] {
   position: fixed;
   top: 12px;
   right: 12px;
-  z-index: 25;
+  /* above "Click to play" (40): fullscreen also takes the mouse back */
+  z-index: 41;
   width: 36px;
   height: 36px;
   display: flex;
@@ -813,6 +808,9 @@ a.menu-btn[hidden] {
   backdrop-filter: blur(8px);
   color: rgba(255, 255, 255, 0.85);
   cursor: pointer;
+}
+#fullscreen-btn[hidden] {
+  display: none;
 }
 #fullscreen-btn:hover {
   background: rgba(0, 0, 0, 0.65);

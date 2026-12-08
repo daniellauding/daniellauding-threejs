@@ -7,6 +7,7 @@ import { addChatMessage, isChatActive } from '../ui/chat'
 import { isMenuOpen } from '../ui/menu'
 import { initPlayOverlay } from '../ui/playOverlay'
 import { aimHook } from './aimHook'
+import { isTouchUi } from './inputMode'
 
 // --- Camera (WoW-style: mouse always controls camera, not character) ---
 export const cam = {
@@ -97,7 +98,6 @@ export function cancelAim() {
 }
 
 // --- Pointer lock (as in browser shooters: hidden cursor, endless mouse travel) ---
-const COARSE = matchMedia('(pointer: coarse)')
 /** We let go of the lock ourselves (mode, menu): no "click to play" for that */
 let releasing = false
 /** The browser took the lock away (Esc): the next click on the view takes it back */
@@ -108,7 +108,7 @@ let lockLost = false
  * the far orbit, classic mode (a cursor to click things), menus or touch screens.
  */
 export function wantsPointerLock(): boolean {
-  if (COARSE.matches || classicMode || isMenuOpen()) return false
+  if (isTouchUi() || classicMode || isMenuOpen()) return false
   return fpsMode || aiming || lookAim || (cam.thirdPerson && cam.distance <= LOOK_AIM_RANGE)
 }
 
@@ -391,15 +391,23 @@ export function initKeyboard(deps: KeyboardDeps) {
       }
     }
   })
+  const endAltFreelook = () => {
+    if (!altFreelook) return
+    altFreelook = false
+    // glide back the short way round (relaxAltLook)
+    altYawOffset = Math.atan2(Math.sin(altYawOffset), Math.cos(altYawOffset))
+    // keep the lock where the mode has it anyway (first person, shoulder range)
+    if (!wantsPointerLock()) releasePointer()
+  }
   document.addEventListener('keyup', (e) => {
     keys[e.code] = false
-    if (e.code === 'AltLeft' || e.code === 'AltRight') {
-      altFreelook = false
-      // glide back the short way round (relaxAltLook)
-      altYawOffset = Math.atan2(Math.sin(altYawOffset), Math.cos(altYawOffset))
-      // keep the lock where the mode has it anyway (first person, shoulder range)
-      if (!wantsPointerLock()) releasePointer()
-    }
+    if (e.code === 'AltLeft' || e.code === 'AltRight') endAltFreelook()
+  })
+  // Alt-Tab (or any focus loss) eats the key-ups: nothing stays held. A stuck Alt would leave
+  // the mouse turning only the free look, so the view and W would drift apart.
+  window.addEventListener('blur', () => {
+    for (const k in keys) keys[k] = false
+    endAltFreelook()
   })
 
   // Prevent Alt from blocking other keys
@@ -477,6 +485,8 @@ export function initKeyboard(deps: KeyboardDeps) {
 
   // Alt+mouse = freelook (pointer locked so no edge limit; in FPS also without the lock)
   document.addEventListener('mousemove', (e) => {
+    // Alt let go while the page did not see it (focus elsewhere): back to the normal look
+    if (altFreelook && !e.altKey) { endAltFreelook(); return }
     if (!altFreelook || !altLookActive()) return
     lookBy(e.movementX, e.movementY, 'alt')
   })

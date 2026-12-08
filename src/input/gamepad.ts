@@ -3,6 +3,7 @@ import { emotePanel } from '../ui/emotePanel'
 import { toggleMenu, isMenuOpen, menuEl } from '../ui/menu'
 import { keys, cam, cycleCameraMode, turnView, actionHooks, holdingRifle, setAim, isAiming } from './keyboard'
 import { joystick } from './touch'
+import { settings } from './settings'
 
 // --- Gamepad support ---
 const gamepadState: {
@@ -82,7 +83,7 @@ export function pollGamepad() {
   const ry = Math.abs(gp.axes[3]) > deadzone ? gp.axes[3] : 0
   if (rx !== 0 || ry !== 0) {
     // stick down tilts the view down in first and third person alike
-    turnView(rx * 0.04, ry * 0.04)
+    turnView(rx * 0.04 * settings.padSens, ry * 0.04 * settings.padSens * (settings.invertY ? -1 : 1))
   }
 
   // Helper: detect button press (not hold)

@@ -2,6 +2,8 @@ import type { EnvironmentType } from '../environment'
 import { addChatMessage, isChatActive } from './chat'
 import { fullscreenSupported, toggleFullscreen, onFullscreenChange } from './fullscreen'
 import { onInputModeChange } from '../input/inputMode'
+import { helpText } from '../input/settings'
+import { initSettingsPanel } from './settingsPanel'
 
 // --- GUI Menu (Esc or Start button) ---
 export const menuEl = document.createElement('div')
@@ -19,7 +21,9 @@ menuEl.innerHTML = `
     <div class="menu-game" hidden>
       <button class="menu-btn" data-action="respawn">Respawn</button>
       <button class="menu-btn" data-action="bot-add">Add bot</button>
+      <button class="menu-btn" data-action="bot-level">Bots: Easy</button>
       <button class="menu-btn" data-action="bot-clear">Remove bots</button>
+      <button class="menu-btn" data-action="loadout-all" aria-pressed="false">Spawn with all weapons: Off</button>
       <p class="menu-note" hidden></p>
       <div class="menu-divider"></div>
     </div>
@@ -27,6 +31,7 @@ menuEl.innerHTML = `
     <a class="menu-btn menu-editor" href="/editor.html" hidden>Map editor</a>
     <div class="menu-divider"></div>
     <button class="menu-btn" data-action="fullscreen" hidden>Fullscreen</button>
+    <button class="menu-btn" data-action="settings">Settings</button>
     <button class="menu-btn" data-action="help">Controls Help</button>
   </div>
 `
@@ -63,11 +68,18 @@ interface MenuDeps {
     bots: () => Promise<number | null>
     addBot: () => Promise<void>
     clearBots: () => Promise<void>
+    /** how good the bots are; the next level on a click */
+    botLevel: () => Promise<string>
+    nextBotLevel: () => Promise<void>
+    /** test mode: every weapon at spawn (offline only) */
+    allWeapons: () => boolean
+    setAllWeapons: (on: boolean) => void
   }
 }
 
 export function initMenu(deps: MenuDeps) {
   document.body.appendChild(menuEl)
+  const settingsUi = initSettingsPanel(menuEl)
 
   const mapsEl = menuEl.querySelector('.menu-maps') as HTMLElement
   if (deps.maps) {
@@ -101,6 +113,8 @@ export function initMenu(deps: MenuDeps) {
   const respawnBtn = gameEl.querySelector('[data-action="respawn"]') as HTMLButtonElement
   const addBtn = gameEl.querySelector('[data-action="bot-add"]') as HTMLButtonElement
   const clearBtn = gameEl.querySelector('[data-action="bot-clear"]') as HTMLButtonElement
+  const levelBtn = gameEl.querySelector('[data-action="bot-level"]') as HTMLButtonElement
+  const loadoutBtn = gameEl.querySelector('[data-action="loadout-all"]') as HTMLButtonElement
   const note = gameEl.querySelector('.menu-note') as HTMLElement
   const setOff = (b: HTMLButtonElement, off: boolean, why = '') => {
     b.disabled = off
@@ -111,10 +125,20 @@ export function initMenu(deps: MenuDeps) {
     if (!g) return
     const online = !g.canRespawn()
     setOff(respawnBtn, online, 'Online the server respawns you')
+    // before the bots load (their module comes on first use)
+    const all = g.allWeapons()
+    loadoutBtn.textContent = `Spawn with all weapons: ${all ? 'On' : 'Off'}`
+    loadoutBtn.setAttribute('aria-pressed', String(all))
+    setOff(loadoutBtn, online, 'Online the server decides your weapons')
     const n = await g.bots()
     addBtn.textContent = n === null ? 'Add bot' : `Add bot (Bots: ${n})`
     setOff(addBtn, n === null, 'Bots are offline only')
     setOff(clearBtn, n === null || n === 0, n === null ? 'Bots are offline only' : 'No bots')
+    const level = await g.botLevel()
+    levelBtn.textContent = `Bots: ${level[0].toUpperCase()}${level.slice(1)}`
+    levelBtn.setAttribute('aria-label', `Bot difficulty: ${level}. Change`)
+    setOff(levelBtn, n === null, 'Bots are offline only')
+
     const why = [online ? 'Online the server respawns you' : '', n === null ? 'bots are offline only' : ''].filter(Boolean).join('; ')
     note.textContent = why ? why[0].toUpperCase() + why.slice(1) + '.' : ''
     note.hidden = !why
@@ -150,6 +174,12 @@ export function initMenu(deps: MenuDeps) {
       void deps.game?.addBot().then(syncGame)
     } else if (action === 'bot-clear') {
       void deps.game?.clearBots().then(syncGame)
+    } else if (action === 'bot-level') {
+      void deps.game?.nextBotLevel().then(syncGame)
+    } else if (action === 'loadout-all') {
+      if (!deps.game?.canRespawn()) return
+      deps.game.setAllWeapons(!deps.game.allWeapons())
+      void syncGame()
     } else if (action.startsWith('env-')) {
       const envName = action.slice(4) as EnvironmentType
       deps.switchEnvironment(envName)
@@ -161,8 +191,10 @@ export function initMenu(deps: MenuDeps) {
     } else if (action === 'fullscreen') {
       void toggleFullscreen()
       toggleMenu()
+    } else if (action === 'settings') {
+      settingsUi.show(true)
     } else if (action === 'help') {
-      addChatMessage('* Controls: WASD move | Click to capture the mouse (Esc frees it) | Right aim | Drag orbit when zoomed out | M camera mode | F first person | Alt free look (hold) | Tab scoreboard (hold) | 1–7 weapons, Q last, R reload | Shift sprint; in the scope, hold breath | G interact, get in/out of a vehicle | X mount | Z prone | C crouch | Space jump | E emotes | Enter chat | Esc menu | Shift+Enter fullscreen', 'system-msg')
+      addChatMessage(helpText(), 'system-msg')
       toggleMenu()
     }
   })
@@ -170,6 +202,8 @@ export function initMenu(deps: MenuDeps) {
   // Esc opens menu (when not in chat)
   document.addEventListener('keydown', (e) => {
     if (e.code === 'Escape' && !isChatActive()) {
+      // Esc in Settings goes back to the menu
+      if (menuOpen && settingsUi.open) { settingsUi.show(false); return }
       toggleMenu()
     }
   })

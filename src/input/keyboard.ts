@@ -8,6 +8,7 @@ import { isMenuOpen } from '../ui/menu'
 import { initPlayOverlay } from '../ui/playOverlay'
 import { aimHook } from './aimHook'
 import { isTouchUi, onInputReset } from './inputMode'
+import { settings } from './settings'
 
 // --- Camera (WoW-style: mouse always controls camera, not character) ---
 export const cam = {
@@ -228,7 +229,7 @@ function enterFirstPerson() {
   classicMode = false
   cam.frontView = false
   cam.thirdPerson = false
-  camera.fov = 90
+  camera.fov = settings.fov
   cam.pitch = THREE.MathUtils.clamp(viewPitch, -FP_PITCH, FP_PITCH)
 }
 
@@ -345,8 +346,9 @@ export function turnView(right: number, down: number, target: 'yaw' | 'alt' = 'y
 /** Mouse look: up = look up in first person; in third person the orbit keeps its feel */
 function lookBy(dx: number, dy: number, yawTarget: 'yaw' | 'alt') {
   // aiming down sights: slower look, for fine aim
-  const s = 0.003 * (aiming ? 0.55 : 1)
-  turnView(dx * s, dy * s, yawTarget)
+  // the player's speed (Settings), and its own factor on top while aiming / scoped
+  const s = 0.003 * settings.sens * (aiming ? 0.55 * settings.adsSens : 1)
+  turnView(dx * s, dy * s * (settings.invertY ? -1 : 1), yawTarget)
 }
 
 /** Back to third person: the orbit cannot go below the floor */

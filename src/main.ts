@@ -30,6 +30,7 @@ import { multiplayerHost } from './net/enabled'
 import { MAPS, initMaps, switchMap, leaveMap, currentMap, onMapChange, mapCommand, mapDebug, loadMapDef } from './maps'
 import { readCustomMap } from './maps/custom'
 import { menuEl } from './ui/menu'
+import { hintText, onSettingsChange } from './input/settings'
 import { initWeather } from './env'
 
 // --- Player state ---
@@ -51,7 +52,8 @@ const player = {
   proneHeight: PRONE_HEIGHT,
 }
 
-document.getElementById('instructions')! // ref kept in DOM
+// the desktop hint line follows the key settings (the same text as index.html until a key is changed)
+onSettingsChange(() => { document.getElementById('instructions')!.textContent = hintText() })
 
 // --- Interactions ---
 const interactions = new InteractionManager()
@@ -277,6 +279,7 @@ initMenu({
       if (!s) return
       arsenal.refillAmmo()
       weapon.ammo = weapon.mag
+      arsenal.applyLoadout()
       if (character.model) character.model.rotation.y = s.yaw
       cam.yaw = s.yaw + Math.PI
       addChatMessage('* Respawned', 'system-msg')
@@ -284,6 +287,10 @@ initMenu({
     bots: () => bots().then((b) => (b.available ? b.list.length : null)),
     addBot: () => bots().then((b) => b.command('add')),
     clearBots: () => bots().then((b) => b.command('clear')),
+    botLevel: () => bots().then((b) => b.level),
+    nextBotLevel: () => bots().then((b) => b.setLevel(b.nextLevel())),
+    allWeapons: () => arsenal.loadoutAll,
+    setAllWeapons: (on) => arsenal.setLoadoutAll(on),
   },
 })
 // Time of day and weather (src/env): Esc menu buttons, ?env=night+rain, /weather; local to this player
@@ -376,11 +383,11 @@ if (partyHost) {
   }))
 }
 
-// --- Bots for testing (offline): /bot add, /bot remove, /bots N, B adds one (src/bots, loaded on first use) ---
+// --- Bots for testing (offline): /bot add, /bot remove, /bots N, /bots easy|normal|hard, B adds one (src/bots, loaded on first use) ---
 let botsMod: Promise<typeof import('./bots')> | null = null
 const bots = () => (botsMod ??= import('./bots')).then((m) => m.getBots({ character, interactions, player, weapon, arsenal, loaded: gameLoaded, say: (t) => addChatMessage(t, 'system-msg') }))
 addChatCommand((text) => {
-  const m = text.toLowerCase().trim().match(/^\/(bots?)(?:\s+(add|remove|clear|\d+))?$/)
+  const m = text.toLowerCase().trim().match(/^\/(bots?)(?:\s+(add|remove|clear|easy|normal|hard|\d+))?$/)
   if (!m) return false
   void bots().then((b) => b.command(m[2] ?? (m[1] === 'bots' ? 'list' : 'add')))
   return true

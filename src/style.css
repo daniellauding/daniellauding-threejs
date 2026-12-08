@@ -397,6 +397,60 @@ body {
   margin: 4px 0;
 }
 
+/* Esc → Settings (src/ui/settingsPanel.ts): replaces the menu panel while open */
+.menu-panel[hidden] {
+  display: none;
+}
+.settings-panel {
+  width: min(360px, calc(100vw - 32px));
+}
+.settings-panel .set-h3 {
+  color: rgba(255, 255, 255, 0.9);
+  font: 600 14px system-ui, sans-serif;
+  margin: 8px 0 0;
+}
+.set-row {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  gap: 4px 8px;
+  color: rgba(255, 255, 255, 0.85);
+  font: 13px system-ui, sans-serif;
+}
+.set-row input[type='range'] {
+  grid-column: 1 / -1;
+  width: 100%;
+  accent-color: #7aa2ff;
+}
+.set-row output {
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.7);
+}
+.set-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.set-key {
+  display: grid;
+  grid-template-columns: 1fr 112px;
+  align-items: center;
+  gap: 2px 8px;
+  color: rgba(255, 255, 255, 0.85);
+  font: 13px system-ui, sans-serif;
+}
+.set-key-btn {
+  padding: 6px 8px;
+  font-size: 13px;
+}
+.set-warn {
+  grid-column: 1 / -1;
+  color: #ffb4a8;
+  font-size: 12px;
+}
+.set-warn[hidden] {
+  display: none;
+}
+
 @keyframes menuFadeIn {
   from { opacity: 0; }
   to { opacity: 1; }

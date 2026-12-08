@@ -4,7 +4,7 @@ import type { Character } from '../character'
 import type { InteractionManager } from '../interactable'
 import type { Weapon, ShotHook } from '../weapon'
 import type { Arsenal } from '../weapon/arsenal'
-import { scene } from '../scene'
+import { scene, collidables } from '../scene'
 import { isChatActive } from '../ui/chat'
 import { MpHud } from '../ui/mpHud'
 import { AvatarFactory, RemotePlayers } from '../net/remote'
@@ -67,6 +67,44 @@ const BOT_SN_ROUNDS = 10
 const AIM_FALLOFF: Partial<Record<WeaponId, number>> = { sn: 120 }
 type BotWeapon = 'rail' | 'mg' | 'sn' | 'pi'
 
+/**
+ * How good the bots are (Esc menu, ?bots=easy|normal|hard, /bots hard; saved here). Easy is
+ * the bots as they always were. Normal and Hard react sooner, track you with a turning
+ * speed instead of knowing where you are, hit more often (never every time), shoot faster,
+ * close in, only fire with a clear line, back off to cover when hurt, take out the pistol up
+ * close with a sniper rifle and stab in reach.
+ *   reaction: seconds from seeing you to the first shot (a human: ~0.25)
+ *   aim: × the weapon's hit odds (capped at MAX_HIT); track: how fast the aim turns (rad/s)
+ *   fire: × the time between shots; see: × how far they see; keep: the distance they hold
+ */
+export type BotLevel = 'easy' | 'normal' | 'hard'
+export const BOT_LEVELS: BotLevel[] = ['easy', 'normal', 'hard']
+interface BotProfile { reaction: number; aim: number; track: number; fire: number; see: number; keep: number; smart: boolean }
+const PROFILES: Record<BotLevel, BotProfile> = {
+  easy: { reaction: REACTION, aim: 1, track: Infinity, fire: 1, see: 1, keep: KEEP, smart: false },
+  normal: { reaction: 0.5, aim: 1.7, track: 4, fire: 0.75, see: 1.2, keep: 9, smart: true },
+  hard: { reaction: 0.25, aim: 2.6, track: 7, fire: 0.55, see: 1.4, keep: 7, smart: true },
+}
+/** Nobody hits every shot: the most a single shot's odds can be */
+const MAX_HIT = 0.75
+/** Aim this far off (rad) and the shot's odds fall to a third: tracking matters */
+const AIM_ERR = 0.12
+/** Knife reach and damage for a smart bot up close */
+const BOT_STAB = { reach: 2.2, damage: 50, every: 0.8 }
+/** Hurt below this, a smart bot backs off out of your line */
+const COVER_HP = 40
+const LEVEL_KEY = 'gubbe-bots'
+
+function initialLevel(): BotLevel {
+  const q = new URLSearchParams(location.search).get('bots')
+  if (q && (BOT_LEVELS as string[]).includes(q)) return q as BotLevel
+  try {
+    const s = localStorage.getItem(LEVEL_KEY)
+    if (s && (BOT_LEVELS as string[]).includes(s)) return s as BotLevel
+  } catch { /* storage blocked */ }
+  return 'easy'
+}
+
 interface Bot {
   info: PlayerInfo
   pos: THREE.Vector3
@@ -99,6 +137,12 @@ interface Bot {
   losT: number
   foe: Foe | null
   lastSeen: THREE.Vector3 | null
+  /** where it aims (yaw), turning towards the foe at the level's tracking speed */
+  aimYaw: number
+  /** how far the aim still is off the foe (rad) */
+  aimErr: number
+  /** the playground's line-of-sight check, a few times a second */
+  clear: boolean
 }
 
 /** Someone a bot can fight on a map: you, or another bot */
@@ -107,6 +151,8 @@ interface Foe { bot: Bot | null; pos: THREE.Vector3 }
 const _a = new THREE.Vector3()
 const _b = new THREE.Vector3()
 const _c = new THREE.Vector3()
+const _ray = new THREE.Ray()
+const _hit = new THREE.Vector3()
 
 let instance: Promise<Bots> | null = null
 /** The one bot manager (created on first use) */
@@ -128,6 +174,9 @@ class Bots {
   private n = 0
   private prev = new THREE.Vector3()
   private running = false
+  /** how good they are (Esc menu, ?bots=, /bots hard) */
+  level: BotLevel = initialLevel()
+  private get P() { return PROFILES[this.level] }
   // ---- on a map ----
   private mapRef: BuiltMap | null = null
   private nav: MapNav | null = null
@@ -135,7 +184,7 @@ class Bots {
   private meFoe: Foe = { bot: null, pos: new THREE.Vector3() }
   /** QA: peaceful bots only walk (navigation checks); stats */
   readonly debug = { peaceful: false }
-  readonly stats = { unsticks: 0, repaths: 0, pickups: 0, pads: 0, ladders: 0, botFrags: 0 }
+  readonly stats = { unsticks: 0, repaths: 0, pickups: 0, pads: 0, ladders: 0, botFrags: 0, hitsOnYou: 0 }
 
   constructor(d: BotDeps) {
     this.d = d
@@ -205,15 +254,61 @@ class Bots {
       this.d.say('* Bots are offline only for now')
       return
     }
+    if ((BOT_LEVELS as string[]).includes(cmd)) { this.setLevel(cmd as BotLevel); return }
     if (cmd === 'add') this.add()
     else if (cmd === 'remove') this.remove()
     else if (cmd === 'clear') { while (this.bots.length) this.remove() }
-    else if (cmd === 'list') this.d.say(`* ${this.bots.length} bot${this.bots.length === 1 ? '' : 's'} (/bot add, /bot remove, /bots N, B)`)
+    else if (cmd === 'list') this.d.say(`* ${this.bots.length} bot${this.bots.length === 1 ? '' : 's'} (/bot add, /bot remove, /bots N, /bots easy|normal|hard, B)`)
     else {
       const want = Math.max(0, Math.min(MAX_BOTS, Number(cmd)))
       while (this.bots.length < want) this.add()
       while (this.bots.length > want) this.remove()
     }
+  }
+
+  nextLevel(): BotLevel {
+    return BOT_LEVELS[(BOT_LEVELS.indexOf(this.level) + 1) % BOT_LEVELS.length]
+  }
+
+  setLevel(l: BotLevel) {
+    this.level = l
+    try { localStorage.setItem(LEVEL_KEY, l) } catch { /* storage blocked */ }
+    this.d.say(`* Bots: ${l[0].toUpperCase()}${l.slice(1)}`)
+  }
+
+  /** Turn the aim towards `yaw` at the level's tracking speed; how far off it still is (rad) */
+  private track(b: Bot, yaw: number, dt: number) {
+    let d = yaw - b.aimYaw
+    d = Math.atan2(Math.sin(d), Math.cos(d))
+    const step = this.P.track * dt
+    b.aimYaw = Math.abs(d) <= step ? yaw : b.aimYaw + Math.sign(d) * step
+    b.yaw = b.aimYaw
+    return Math.abs(d) <= step ? 0 : Math.abs(d) - step
+  }
+
+  /** The playground's line of sight: nothing solid (the props' boxes) between the two points */
+  private clearLine(from: THREE.Vector3, to: THREE.Vector3) {
+    _ray.origin.copy(from)
+    _ray.direction.subVectors(to, from)
+    const len = _ray.direction.length()
+    _ray.direction.divideScalar(Math.max(len, 1e-6))
+    for (const c of collidables) {
+      if (!_ray.intersectBox(c.box, _hit)) continue
+      if (_hit.distanceTo(from) < len - 0.6) return false
+    }
+    return true
+  }
+
+  /** Odds of a shot landing: the weapon's, the level's, the distance, the target's speed, the aim error */
+  private odds(b: Bot, w: BotWeapon, dist: number, speed: number) {
+    const base = (ACCURACY[w] ?? 0.2) * THREE.MathUtils.clamp(1.2 - dist / (AIM_FALLOFF[w] ?? 40), 0.3, 1) * (speed > 6 ? 0.5 : 1)
+    if (this.level === 'easy') return base
+    return Math.min(MAX_HIT, base * this.P.aim) * (b.aimErr > AIM_ERR ? 0.33 : 1)
+  }
+
+  /** The weapon for this distance: a smart sniper takes out the pistol up close */
+  private gunFor(b: Bot, dist: number): BotWeapon {
+    return this.P.smart && b.weapon === 'sn' && dist < 10 ? 'pi' : b.weapon
   }
 
   private ensure() {
@@ -239,7 +334,7 @@ class Bots {
       seenT: 0, fireT: 0, burst: 0, weapon: this.n % 2 ? 'rail' : 'mg', strafe: 1, strafeT: 0, respawnAt: 0,
       knock: new THREE.Vector3(),
       fall: { v: 0 }, grounded: true, peakY: 0, snAmmo: 0, path: null, pathI: 0, trav: null, stuckT: 0, stuckAt: new THREE.Vector3(), stuckN: 0,
-      losT: 0, foe: null, lastSeen: null,
+      losT: 0, foe: null, lastSeen: null, aimYaw: 0, aimErr: 0, clear: true,
     }
     this.syncMap()
     if (this.mode === 'teams') info.team = this.bots.filter((x) => x.info.team === 'b').length <= this.bots.filter((x) => x.info.team === 'a').length ? 'b' : 'a'
@@ -247,7 +342,7 @@ class Bots {
     this.bots.push(b)
     this.remotes!.add(info, lookFor(info.character, info.team))
     this.d.weapon.shotHook = this.hook
-    this.d.say(`* ${info.name} joined (${b.weapon === 'rail' ? 'railgun' : 'machinegun'}, easy)`)
+    this.d.say(`* ${info.name} joined (${b.weapon === 'rail' ? 'railgun' : 'machinegun'}, ${this.level})`)
     this.refresh()
     if (!this.running) { this.running = true; this.last = performance.now(); requestAnimationFrame(this.frame) }
   }
@@ -377,7 +472,17 @@ class Bots {
     }
     _a.subVectors(player.position, b.pos).setY(0)
     const dist = _a.length()
-    const sees = dist < SEE && !arsenal.health.dead
+    const P = this.P
+    let sees = dist < SEE * P.see && !arsenal.health.dead
+    // smart bots only count you when nothing solid is in between (checked a few times a second)
+    if (sees && P.smart) {
+      b.losT -= dt
+      if (b.losT <= 0) {
+        b.losT = 0.2 + Math.random() * 0.05
+        b.clear = this.clearLine(_c.copy(b.pos).setY(1.5), _hit.copy(player.position).setY(player.position.y + 1.2))
+      }
+      sees = b.clear
+    }
     b.seenT = sees ? b.seenT + dt : Math.max(0, b.seenT - dt * 2)
     const fighting = b.seenT > 0.3
 
@@ -387,17 +492,19 @@ class Bots {
       if (b.strafeT <= 0) { b.strafe = Math.random() < 0.5 ? -1 : 1; b.strafeT = 1.2 + Math.random() * 1.8 }
       _a.divideScalar(Math.max(dist, 1e-3))
       _b.set(_a.z * b.strafe, 0, -_a.x * b.strafe).multiplyScalar(0.8)
-      _b.addScaledVector(_a, THREE.MathUtils.clamp((dist - KEEP) / 4, -1, 1))
+      // hold the level's distance; hurt, a smart bot backs off instead
+      const back = P.smart && b.info.hp < COVER_HP
+      _b.addScaledVector(_a, back ? -1 : THREE.MathUtils.clamp((dist - P.keep) / 4, -1, 1))
       if (_b.lengthSq() > 1) _b.normalize()
       b.vel.lerp(_c.copy(_b).multiplyScalar(WALK * 0.8), Math.min(1, dt * 4))
-      b.yaw = Math.atan2(_a.x, _a.z)
+      if (P.track === Infinity) { b.yaw = b.aimYaw = Math.atan2(_a.x, _a.z); b.aimErr = 0 } else b.aimErr = this.track(b, Math.atan2(_a.x, _a.z), dt)
       b.pitch = Math.atan2(0.2, Math.max(dist, 1))
     } else {
       _b.subVectors(b.target, b.pos).setY(0)
       if (_b.length() < 1.2) this.pickTarget(b)
       _b.normalize()
       b.vel.lerp(_c.copy(_b).multiplyScalar(WALK), Math.min(1, dt * 3))
-      if (b.vel.lengthSq() > 0.2) b.yaw = Math.atan2(b.vel.x, b.vel.z)
+      if (b.vel.lengthSq() > 0.2) b.yaw = b.aimYaw = Math.atan2(b.vel.x, b.vel.z)
       b.pitch = 0
     }
     b.pos.addScaledVector(b.vel, dt)
@@ -410,16 +517,12 @@ class Bots {
     if (r > WORLD_RADIUS - 2) b.pos.multiplyScalar((WORLD_RADIUS - 2) / r)
 
     // shooting: after a slow reaction, a shot every couple of seconds (bursts of 3 for the machinegun)
-    if (!fighting || b.seenT < REACTION) return
+    if (!fighting || b.seenT < P.reaction) return
     b.fireT -= dt
     if (b.fireT > 0) return
+    if (this.stab(b, dist, null)) return
     this.shoot(b, dist)
-    if (b.weapon === 'mg') {
-      b.burst++
-      if (b.burst < 3) { b.fireT = 0.14; return }
-      b.burst = 0
-      b.fireT = 1.6 + Math.random() * 0.8
-    } else b.fireT = b.weapon === 'sn' ? 3.4 + Math.random() * 1.4 : b.weapon === 'pi' ? 0.9 + Math.random() * 0.6 : 2.4 + Math.random() * 1.2
+    this.nextShot(b, dist)
   }
 
   private shoot(b: Bot, dist: number) {
@@ -428,7 +531,8 @@ class Bots {
     if (!r) return
     const o = r.muzzle(_a)
     const speed = Math.hypot(player.velocity.x, player.velocity.z)
-    const chance = (ACCURACY[b.weapon] ?? 0.2) * THREE.MathUtils.clamp(1.2 - dist / (AIM_FALLOFF[b.weapon] ?? 40), 0.3, 1) * (speed > 6 ? 0.5 : 1)
+    const w = this.gunFor(b, dist)
+    const chance = this.odds(b, w, dist, speed)
     const hit = Math.random() < chance
     _b.copy(player.position).y += 1.1
     if (!hit) {
@@ -440,14 +544,35 @@ class Bots {
       const floor = mapHooks.floorAt?.(_b.x, _b.y, _b.z) ?? 0
       if (_b.y < floor) _b.y = floor + 0.02
     }
-    if (b.weapon === 'rail') this.remotes!.shot(b.info.id, o.toArray(), _b.toArray())
-    else if (b.weapon === 'sn') arsenal.remoteSniper(o, _b)
+    if (w === 'rail') this.remotes!.shot(b.info.id, o.toArray(), _b.toArray())
+    else if (w === 'sn') arsenal.remoteSniper(o, _b)
     else arsenal.remoteBullet(o, _b)
-    this.spend(b)
+    if (w === b.weapon) this.spend(b)
     if (hit && !arsenal.health.dead) {
-      arsenal.health.damage(DAMAGE[b.weapon] ?? 5, b.info.name)
+      this.stats.hitsOnYou++
+      arsenal.health.damage(DAMAGE[w] ?? 5, b.info.name)
       weapon.effects.impact(_b, _c.subVectors(o, _b).normalize(), null)
     }
+  }
+
+  /** Time to the next shot (bursts of 3 for the machinegun), × the level's pace */
+  private nextShot(b: Bot, dist: number) {
+    const w = this.gunFor(b, dist)
+    if (w === 'mg') {
+      b.burst++
+      if (b.burst < 3) { b.fireT = 0.14; return }
+      b.burst = 0
+      b.fireT = (1.6 + Math.random() * 0.8) * this.P.fire
+    } else b.fireT = (w === 'sn' ? 3.4 + Math.random() * 1.4 : w === 'pi' ? 0.9 + Math.random() * 0.6 : 2.4 + Math.random() * 1.2) * this.P.fire
+  }
+
+  /** A smart bot in knife reach stabs instead of shooting (you, or another bot); true when it did */
+  private stab(b: Bot, dist: number, t: Bot | null) {
+    if (!this.P.smart || dist > BOT_STAB.reach) return false
+    b.fireT = BOT_STAB.every
+    if (t) this.hurt(t, BOT_STAB.damage, 'kn', b)
+    else if (!this.d.arsenal.health.dead) { this.stats.hitsOnYou++; this.d.arsenal.health.damage(BOT_STAB.damage, b.info.name) }
+    return true
   }
 
   private snapshot(b: Bot): Snapshot {
@@ -588,7 +713,7 @@ class Bots {
     if (b.losT <= 0) {
       b.losT = 0.2 + Math.random() * 0.05
       let best: Foe | null = null
-      let bd = b.weapon === 'sn' ? SEE * 2 : SEE
+      let bd = (b.weapon === 'sn' ? SEE * 2 : SEE) * this.P.see
       _a.copy(b.pos).y += 1.5
       for (const f of this.foes(b)) {
         const d = f.pos.distanceTo(b.pos)
@@ -616,11 +741,13 @@ class Bots {
       if (b.strafeT <= 0) { b.strafe = Math.random() < 0.5 ? -1 : 1; b.strafeT = 1.2 + Math.random() * 1.8 }
       _a.divideScalar(dist)
       _b.set(_a.z * b.strafe, 0, -_a.x * b.strafe).multiplyScalar(0.8)
-      _b.addScaledVector(_a, THREE.MathUtils.clamp((dist - KEEP) / 4, -1, 1))
+      const P = this.P
+      const back = P.smart && b.info.hp < COVER_HP
+      _b.addScaledVector(_a, back ? -1 : THREE.MathUtils.clamp((dist - P.keep) / 4, -1, 1))
       if (_b.lengthSq() > 1) _b.normalize()
       b.vel.lerp(_c.copy(_b).multiplyScalar(WALK * 0.8), Math.min(1, dt * 4))
       vx = b.vel.x; vz = b.vel.z
-      b.yaw = Math.atan2(_a.x, _a.z)
+      if (P.track === Infinity) { b.yaw = b.aimYaw = Math.atan2(_a.x, _a.z); b.aimErr = 0 } else b.aimErr = this.track(b, Math.atan2(_a.x, _a.z), dt)
       b.pitch = Math.atan2(foe!.pos.y - b.pos.y + 0.2, dist)
       b.path = null
     } else {
@@ -646,7 +773,7 @@ class Bots {
           vx = b.vel.x; vz = b.vel.z
         }
       } else b.vel.multiplyScalar(Math.exp(-dt * 6))
-      if (b.vel.lengthSq() > 0.2) b.yaw = Math.atan2(b.vel.x, b.vel.z)
+      if (b.vel.lengthSq() > 0.2) b.yaw = b.aimYaw = Math.atan2(b.vel.x, b.vel.z)
       b.pitch = 0
     }
     // a blast pushes them about
@@ -681,18 +808,14 @@ class Bots {
     } else { b.stuckT = 0; b.stuckAt.copy(b.pos) }
 
     // shooting: after a slow reaction, a shot every couple of seconds (bursts of 3 for the machinegun)
-    if (!fighting || b.seenT < REACTION) return
+    if (!fighting || b.seenT < this.P.reaction) return
     b.fireT -= dt
     if (b.fireT > 0) return
     const dist = foe!.pos.distanceTo(b.pos)
+    if (this.stab(b, dist, foe === this.meFoe ? null : foe!.bot)) return
     if (foe === this.meFoe) this.shoot(b, dist)
     else this.shootBot(b, foe!.bot!, dist)
-    if (b.weapon === 'mg') {
-      b.burst++
-      if (b.burst < 3) { b.fireT = 0.14; return }
-      b.burst = 0
-      b.fireT = 1.6 + Math.random() * 0.8
-    } else b.fireT = b.weapon === 'sn' ? 3.4 + Math.random() * 1.4 : b.weapon === 'pi' ? 0.9 + Math.random() * 0.6 : 2.4 + Math.random() * 1.2
+    this.nextShot(b, dist)
   }
 
   /** Where to go: health when hurt, the machinegun now and then, else anywhere it can get back from */
@@ -802,17 +925,18 @@ class Bots {
     if (!r) return
     const o = r.muzzle(_a)
     const speed = Math.hypot(t.vel.x, t.vel.z)
-    const chance = (ACCURACY[b.weapon] ?? 0.2) * THREE.MathUtils.clamp(1.2 - dist / (AIM_FALLOFF[b.weapon] ?? 40), 0.3, 1) * (speed > 6 ? 0.5 : 1)
+    const w = this.gunFor(b, dist)
+    const chance = this.odds(b, w, dist, speed)
     const hit = Math.random() < chance
     _b.copy(t.pos).y += 1.1
     if (!hit) {
       _c.set(Math.random() - 0.5, Math.random() * 0.6 - 0.2, Math.random() - 0.5).normalize().multiplyScalar(1 + Math.random() * 1.6)
       _b.add(_c)
     }
-    if (b.weapon === 'rail') this.remotes!.shot(b.info.id, o.toArray(), _b.toArray())
-    else if (b.weapon === 'sn') this.d.arsenal.remoteSniper(o, _b)
+    if (w === 'rail') this.remotes!.shot(b.info.id, o.toArray(), _b.toArray())
+    else if (w === 'sn') this.d.arsenal.remoteSniper(o, _b)
     else this.d.arsenal.remoteBullet(o, _b)
-    this.spend(b)
-    if (hit) this.hurt(t, DAMAGE[b.weapon] ?? 5, b.weapon, b)
+    if (w === b.weapon) this.spend(b)
+    if (hit) this.hurt(t, DAMAGE[w] ?? 5, w, b)
   }
 }

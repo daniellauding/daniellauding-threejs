@@ -7,7 +7,7 @@ import { addChatMessage, isChatActive } from '../ui/chat'
 import { isMenuOpen } from '../ui/menu'
 import { initPlayOverlay } from '../ui/playOverlay'
 import { aimHook } from './aimHook'
-import { isTouchUi } from './inputMode'
+import { isTouchUi, onInputReset } from './inputMode'
 
 // --- Camera (WoW-style: mouse always controls camera, not character) ---
 export const cam = {
@@ -403,11 +403,12 @@ export function initKeyboard(deps: KeyboardDeps) {
     keys[e.code] = false
     if (e.code === 'AltLeft' || e.code === 'AltRight') endAltFreelook()
   })
-  // Alt-Tab (or any focus loss) eats the key-ups: nothing stays held. A stuck Alt would leave
-  // the mouse turning only the free look, so the view and W would drift apart.
-  window.addEventListener('blur', () => {
-    for (const k in keys) keys[k] = false
-    endAltFreelook()
+  // Alt-Tab, a lock or fullscreen change can eat the key-ups: nothing stays held. A stuck Alt
+  // would leave the mouse turning only the free look, so the view and W would drift apart.
+  onInputReset((why) => {
+    // Alt itself takes the lock for the free look: a lock change keeps Alt (and its look)
+    for (const k in keys) if (why !== 'lock' || (k !== 'AltLeft' && k !== 'AltRight')) keys[k] = false
+    if (why !== 'lock') endAltFreelook()
   })
 
   // Prevent Alt from blocking other keys

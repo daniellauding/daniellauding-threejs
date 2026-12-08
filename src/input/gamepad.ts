@@ -9,10 +9,17 @@ const gamepadState: {
   connected: boolean; index: number;
   prev: Record<number, boolean>;
   menuIndex?: number; emoteIndex?: number;
+  /** false until a button is pressed or a stick moves from where it rested at connect */
+  live: boolean; rest: number[];
 } = {
   connected: false, index: -1,
   prev: {},
+  live: false, rest: [],
 }
+/** Sticks: under this they read as centred (worn pads drift past 0.15) */
+const DEADZONE = 0.2
+/** A stick this far from its resting value at connect means someone is using the pad */
+const WAKE = 0.35
 
 // Quick-chat options for gamepad users (no keyboard needed)
 const QUICK_CHATS = [
@@ -28,6 +35,8 @@ export function initGamepad() {
   window.addEventListener('gamepadconnected', (e) => {
     gamepadState.connected = true
     gamepadState.index = e.gamepad.index
+    gamepadState.live = false
+    gamepadState.rest = [...e.gamepad.axes]
     addChatMessage(`* Gamepad connected: ${e.gamepad.id}`, 'system-msg')
   })
 
@@ -53,9 +62,15 @@ export function pollGamepad() {
   if (!gamepadState.connected) return
   const gp = navigator.getGamepads()[gamepadState.index]
   if (!gp) return
+  // a pad lying on the desk (or a drifting stick) does nothing until it is picked up
+  if (!gamepadState.live) {
+    const moved = gp.axes.some((a, i) => Math.abs(a - (gamepadState.rest[i] ?? 0)) > WAKE)
+    if (!moved && !gp.buttons.some((b) => b.pressed)) return
+    gamepadState.live = true
+  }
 
   // Left stick = movement (axes 0, 1)
-  const deadzone = 0.15
+  const deadzone = DEADZONE
   const lx = Math.abs(gp.axes[0]) > deadzone ? gp.axes[0] : 0
   const ly = Math.abs(gp.axes[1]) > deadzone ? gp.axes[1] : 0
   joystick.x = lx

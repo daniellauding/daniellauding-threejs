@@ -1,6 +1,7 @@
 import { canvas } from '../scene'
 import { openChat } from '../ui/chat'
 import { keys, cam, zoomBy, isFpsMode, turnView } from './keyboard'
+import { onInputReset } from './inputMode'
 
 // --- On-screen controls (work with touch AND mouse) ---
 export const joystick = { x: 0, y: 0, active: false, touchId: -1 }
@@ -42,6 +43,13 @@ export function initTouch() {
     joystickThumb.style.transform = 'translate(-50%, -50%)'
     joystickThumb.classList.remove('active')
   }
+
+  // the stick and the look swipe let go when the page may miss the release (src/input/inputMode.ts)
+  onInputReset(() => {
+    resetJoystickState()
+    joystickMouseDown = false
+    lookTouch.id = -1
+  })
 
   // Joystick: touch
   joystickZone.addEventListener('touchstart', (e) => {

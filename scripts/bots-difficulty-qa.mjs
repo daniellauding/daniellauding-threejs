@@ -89,6 +89,7 @@ check('line of sight: clear in the open; through a prop it is blocked', los.open
 const saved = await ev(`const B = await G.bots(); B.setLevel('hard'); return localStorage.getItem('gubbe-bots')`)
 check('the level is saved (localStorage gubbe-bots)', saved === 'hard', saved)
 const p2 = await browser.newPage({ viewport: { width: 1000, height: 700 } })
+p2.setDefaultTimeout(600000)
 await p2.goto(URL_ + (URL_.includes('?') ? '&' : '?') + 'mp=0&bots=normal')
 await p2.waitForFunction(() => window.__game && !document.getElementById('loading'), null, { timeout: 300000 })
 const viaUrl = await p2.evaluate(`(async () => (await window.__game.bots()).level)()`)

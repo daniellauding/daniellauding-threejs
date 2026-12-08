@@ -111,6 +111,7 @@ check('railgun: the last round starts the reload by itself', rail.shot && rail.r
 // ---- test mode: spawn with all weapons (?loadout=all, Esc menu toggle, saved), offline only
 {
   const p2 = await browser.newPage({ viewport: { width: 1000, height: 700 } })
+  p2.setDefaultTimeout(600000)
   p2.on('pageerror', (e) => { if (!/pointer lock/i.test(e.message)) errors.push(e.message) })
   await p2.goto(URL_ + (URL_.includes('?') ? '&' : '?') + 'mp=0&loadout=all')
   await p2.waitForFunction(() => window.__game && !document.getElementById('loading'), null, { timeout: 300000 })

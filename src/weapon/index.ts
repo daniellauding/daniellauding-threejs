@@ -47,6 +47,8 @@ const VM_HIP = new THREE.Vector3(0.26, -0.25, -0.34)
 const VM_ADS = new THREE.Vector3(0.0, -0.2, -0.36)
 /** Viewmodel size (a 1 m rifle right at the eye fills the screen at FOV 90) */
 const VM_SCALE = 0.6
+/** Screens narrower than this (width / height) pull the viewmodel in, so a phone held upright still shows it */
+const VM_WIDE_FROM = 1.3
 
 const UP = new THREE.Vector3(0, 1, 0)
 const ZERO2 = new THREE.Vector2(0, 0)
@@ -169,6 +171,8 @@ export class Weapon {
   aimPoint: THREE.Vector3 | null = null
   /** Rifle put away (on the mount): not drawn, no pose, no shots */
   holstered = false
+  /** Third person, climbing onto a ledge: the arms follow the climb clip and the weapon stays in the hand */
+  freeArms = false
   /** 0 → 1: sprinting, the rifle is carried low across the body */
   sprintPose = 0
   /** Seconds since the last shot */
@@ -262,6 +266,8 @@ export class Weapon {
     if (!this.holding || !this.item?.model) return false
     if (this.gate && !this.gate()) return false
     if (this.holstered) return false
+    // climbing in third person: the weapon is not pointed anywhere
+    if (this.freeArms && !this.firstPerson) return false
     if (this.disabled) return false
     // weapons 2: another weapon is out (machinegun, rockets, grenades)
     if (this.arsenal && this.arsenal.current !== 'rail') return this.arsenal.fire()
@@ -439,7 +445,8 @@ export class Weapon {
       this.vm.visible = false
       const want = isAiming() || this.sinceShot < RAISED_AFTER_SHOT ? 1 : 0
       this.raise += (want - this.raise) * Math.min(1, dt * 14)
-      this.poseThirdPerson(dt)
+      // the weapon keeps its last grip on the right hand (it hangs on that bone) and moves with the clip
+      if (!this.freeArms) this.poseThirdPerson(dt)
     }
     this.updateHud(true, dt)
     this.arsenal?.update(dt)
@@ -532,6 +539,8 @@ export class Weapon {
     const own = this.reloading ? Math.sin(Math.min(this.reloadT / RELOAD, 1) * Math.PI) : 0
     const r = this.arsenal ? this.arsenal.viewmodelDip(own) : own
     this.vm.position.lerpVectors(VM_HIP, VM_ADS, smooth(this.ads))
+    // the FOV is vertical: on a narrow screen the hip offset would leave the picture to the right
+    this.vm.position.x *= Math.min(1, camera.aspect / VM_WIDE_FROM)
     this.vm.position.x += Math.cos(this.bobT) * 0.012 * bobAmt
     this.vm.position.y += Math.abs(Math.sin(this.bobT)) * 0.014 * bobAmt - 0.16 * r
     this.vm.position.z += 0.07 * this.vmKick

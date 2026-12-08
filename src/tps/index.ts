@@ -201,6 +201,7 @@ export function tpsHud(dt: number) {
   const vs = v?.veh
   setVehicleHp(vs && v.ride ? v.ride.label : null, vs ? vs.hp / vs.max : 1, vs?.burning ? 'fire' : vs && vs.hp < vs.max * 0.5 ? 'smoke' : '')
   weapon.holstered = mount.mounted
+  weapon.freeArms = motion.phase === 'mantle'
   weapon.sprintPose += ((player.isSprinting ? 1 : 0) - weapon.sprintPose) * Math.min(1, dt * 8)
 }
 

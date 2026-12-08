@@ -157,7 +157,7 @@ snapshots meanwhile. On team maps nobody hurts their own team; during the end of
 - Hold `` ` `` or `P`: scoreboard (touch: tap the counter top left).
 - Spectate: Space cycles free camera → each player.
 - You spawn with the railgun in hand; G drops it as before. Pickups on the map give the
-  other weapons (1–4, Q last); a respawn puts you back to the railgun alone.
+  other weapons (1–5; the pistol 6 and knife 7 are always yours; Q last); a respawn puts you back to the railgun, pistol and knife.
 - Health in the bottom HUD is the server's number.
 
 ## Server (Cloudflare Worker + Durable Object)

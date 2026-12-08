@@ -147,23 +147,28 @@ are set, so nothing about them is built or checked).
     A/D roll; one held since take-off does not). They land on springs (the body dips, the
     camera shakes); faster than 13 m/s down costs hit points, and landing more than ~50° off
     level sideways (~70° nose/tail) rolls them over: the driver tumbles out, it rights itself
-    after 4 s, or G next to it does it at once. Hit points: jeep 300, quad 150. Rail (100),
-    machinegun (8), rockets and grenades (their splash × 1.5), crashes (losing > 7 m/s at once)
+    after 4 s, or G next to it does it at once. Hit points: jeep 300, quad 150. Every weapon's
+    own damage (rail 100, machinegun 8, sniper 80, pistol 20, knife 50), rockets and grenades
+    (their splash × 1.5), crashes (losing > 7 m/s at once)
     and hard landings hurt them; under half they smoke, under a quarter they burn (the HUD's
     bar goes amber, then red, and the chat says get out) and burn down in ~4 s, then blow up:
     7 m blast, 70 to the driver (thrown out), up to 90 to someone standing near, damage to
     vehicles near. The burnt-out wreck stays 60 s, then a new one stands at its spot. Got out
     at speed, a vehicle rolls on and stops; the map's edge holds them in the air and on the
     ground (running into it is not a crash).
-  - The weapons' side is one call per hit path (`vehicleHits` in vehicleSim.ts): `collect` in
-    `Weapon.collectHitList`, `hit(obj, damage)` before the target check in the rail and the
-    machinegun, `splash(at, radius, damage)` in `Arsenal.explode`, `remoteShot(end, damage)`
-    for other players' bullets (src/net/game.ts). A new weapon calls `hit` / `splash` the same way.
+  - The weapons' side: each vehicle is a damageable (src/weapon/damage.ts) while it is in
+    `vehicleWorld.local` / `remote`, so every ray hit (rail, MG, sniper, pistol, knife) reaches
+    it through `emitHit` like any other damageable, and `onHit` listeners hear it. `vehicleHits`
+    in vehicleSim.ts adds `collect` in `Weapon.collectHitList` (the driven one and other
+    players'), `splash(at, radius, damage)` in `Arsenal.explode` (own and others' blasts; the
+    damageable ignores splash events, so nothing counts twice) and `remoteShot(end, damage)`
+    for other players' rounds with their weapon's damage (src/net/game.ts). A new hitscan weapon
+    that ends in `emitHit` needs nothing more.
   - Multiplayer (no protocol change): the snapshot's mount tag says `Jeep` / `Quad` with
     ` smoke` / ` fire`, and `Jeep wreck` for 1.5 s after it blew up; others draw that vehicle
     under the driver (smoke, flames, the blast and a wreck that stays 60 s). The driver's own
-    client owns its hit points: others' rail and machinegun shots that land on it (relayed
-    `shot` / `fire`) and their rockets (`boom`) hurt it there.
+    client owns its hit points: others' rounds and stabs that land on it (relayed `shot` /
+    `fire`) and their rockets (`boom`) hurt it there.
 - **`border`**: a red line on the ground round the playable box. **`backdrop`**: mountains far
   outside (one merged mesh, no collision, not in the fog: tinted toward the haze instead).
 - **`tree` kind `palm`**: a leaning trunk and a crown of fronds.
